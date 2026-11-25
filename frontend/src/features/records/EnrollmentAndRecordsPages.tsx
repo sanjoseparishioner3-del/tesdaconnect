@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Archive,
-  CheckCircle2,
   ClipboardCheck,
   Download,
   Eye,
@@ -20,7 +19,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import { AppDialog } from '@/components/ui/dialog';
-import { FULL_BATCHES_RETURN_MESSAGE, parseConfirmError } from '@/features/batches/batchRules';
+import { parseConfirmError } from '@/features/batches/batchRules';
 import { QuotaStatusPanel } from '@/features/records/QuotaStatusPanel';
 import { isConfirmBlocked } from '@/features/records/quotaStatus';
 import { useCampusQuotas } from '@/features/records/useCampusQuotas';
@@ -28,372 +27,321 @@ import { StudentDossierDrawer, type FullTraineeRecordRow } from '@/features/reco
 import { isSupabaseConfigured } from '@/lib/env';
 import { downloadMis0301Pdf } from '@/lib/forms/generateMis0301Pdf';
 import { createEmptyMis0301Values } from '@/lib/forms/mis0301Schema';
+import { getDocumentLabel } from '@/lib/documents/requiredDocuments';
 import { getSupabaseClient } from '@/lib/supabase';
 import { formatShortDateTime, sanitizeCsvCell } from '@/lib/utils';
 import { offlineDb, safeDexieWrite } from '@/lib/db/dexie';
 import { useAuthStore } from '@/stores/authStore';
 import { useConnectivityStore } from '@/stores/connectivityStore';
 
-export interface EnrollmentRow {
-  id: string;
-  reference_no: string;
-  learner_name: string;
-  email: string | null;
-  application_status: string;
-  record_completeness: number;
-  scholar_id: string | null;
-  institution_id: string;
-  course_id: string | null;
-  archived_at: string | null;
+const reviewStatuses = ['submitted', 'verified'];
+// Confirmed is the database status for an enrolled trainee.
+const traineeStatuses = ['confirmed'];
+
+interface EnrollmentRow extends FullTraineeRecordRow {
+  version: number;
+}
+
+interface Readiness {
+  application_id: string;
+  score: number;
+  requirements: Array<{ key: string; status: string; missing_fields?: string[] }>;
 }
 
 export function EnrollmentReviewPage() {
   const profile = useAuthStore((s) => s.profile);
-  const [rows, setRows] = React.useState<EnrollmentRow[]>([]);
-  const [loading, setLoading] = React.useState(false);
-  const [statusFilter, setStatusFilter] = React.useState<'all' | 'submitted' | 'verified' | 'returned' | 'confirmed'>('all');
+  const isOnline = useConnectivityStore((s) => s.isOnline);
+  const queryClient = useQueryClient();
+  const [selected, setSelected] = React.useState<EnrollmentRow | null>(null);
   const [returnReason, setReturnReason] = React.useState('');
-  const [selectedId, setSelectedId] = React.useState<string | null>(null);
-  const [batchPrompt, setBatchPrompt] = React.useState<{ row: EnrollmentRow; text: string } | null>(null);
-  const [fullPrompt, setFullPrompt] = React.useState<{ row: EnrollmentRow; text: string } | null>(null);
+  const [returning, setReturning] = React.useState(false);
+  const [batchPrompt, setBatchPrompt] = React.useState<string | null>(null);
   const { statuses: quotaStatuses, refetch: refetchQuotas } = useCampusQuotas();
-  const campusNames = React.useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const i of profile?.institutions ?? []) map[i.institutionId] = `${i.name} (${i.code})`;
-    return map;
-  }, [profile?.institutions]);
-  const courseNamesQuery = useQuery<Record<string, string>>({
-    queryKey: ['course-names-for-quota'],
-    enabled: isSupabaseConfigured && quotaStatuses.some((q) => q.courses.length > 0),
-    queryFn: async () => {
-      const client = getSupabaseClient();
-      if (!client) return {};
-      const { data } = await client.from('courses').select('id, name').returns<Array<{ id: string; name: string }>>();
-      return Object.fromEntries((data ?? []).map((c) => [c.id, c.name]));
-    },
-  });
-
-  const canMutate =
+  const campusNames = Object.fromEntries((profile?.institutions ?? []).map((i) => [i.institutionId, `${i.name} (${i.code})`]));
+  const canReview =
     profile?.role === 'registrar' ||
     profile?.role === 'institutional_administrator' ||
     profile?.role === 'system_administrator';
 
-  const loadApplications = React.useCallback(async () => {
-    const client = getSupabaseClient();
-    if (!client || !isSupabaseConfigured) return;
-    setLoading(true);
-    try {
+  const queue = useQuery({
+    queryKey: ['enrollment-review', profile?.id],
+    enabled: isSupabaseConfigured && isOnline && Boolean(profile),
+    queryFn: async () => {
+      const client = getSupabaseClient();
+      if (!client) return { rows: [], checks: [] };
       const { data, error } = await client
         .from('enrollment_applications')
-        .select('id, reference_no, learner_name, email, application_status, record_completeness, scholar_id, institution_id, course_id, archived_at')
+        .select('id, reference_no, learner_user_id, learner_name, email, application_status, record_completeness, scholar_id, institution_id, course_id, archived_at, forwarding_id, version, courses(name, code), institutions(name, code)')
         .is('archived_at', null)
+        .in('application_status', reviewStatuses)
         .order('created_at', { ascending: false })
         .limit(100)
         .returns<EnrollmentRow[]>();
-
-      if (error) {
-        toast.error(error.message);
-        return;
-      }
-      setRows(data ?? []);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  React.useEffect(() => {
-    void loadApplications();
-  }, [loadApplications]);
-
-  async function handleVerify(row: EnrollmentRow) {
-    if (row.record_completeness < 100) {
-      toast.error('Application must reach 100% completeness before verification.');
-      return;
-    }
-    const client = getSupabaseClient();
-    if (!client) return;
-    const { error } = await client
-      .from('enrollment_applications')
-      .update({ application_status: 'verified', verified_at: new Date().toISOString() })
-      .eq('id', row.id);
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-    toast.success(`Verified ${row.reference_no}.`);
-    await loadApplications();
-  }
-
-  async function handleConfirm(row: EnrollmentRow, acceptNextBatch = false) {
-    const client = getSupabaseClient();
-    if (!client) return;
-    type ConfirmResult = { data: (EnrollmentRow & { training_batch_id?: string | null }) | null; error: { message: string } | null };
-    let rpcResponse = (await client.rpc('confirm_enrollment_application', {
-      p_application_id: row.id,
-      p_accept_next_batch: acceptNextBatch,
-    })) as ConfirmResult;
-    // Until the batch-management database update is applied, the older one-argument function is still in place.
-    if (rpcResponse.error && /could not find the function/i.test(rpcResponse.error.message)) {
-      rpcResponse = (await client.rpc('confirm_enrollment_application', { p_application_id: row.id })) as ConfirmResult;
-    }
-
-    if (rpcResponse.error) {
-      const parsed = parseConfirmError(rpcResponse.error.message);
-      if (parsed.kind === 'next_batch') {
-        setBatchPrompt({ row, text: parsed.text });
-      } else if (parsed.kind === 'all_full') {
-        setFullPrompt({ row, text: parsed.text });
-      } else {
-        toast.error(parsed.text);
-      }
-      refetchQuotas();
-      return;
-    }
-    toast.success(
-      `Confirmed! Scholar ID: ${rpcResponse.data?.scholar_id ?? 'Generated'}${rpcResponse.data?.training_batch_id ? '. Placed in a batch.' : ''}`,
-    );
-    await loadApplications();
-    refetchQuotas();
-  }
-
-  async function handleReturn() {
-    if (!selectedId || returnReason.trim().length < 5) {
-      toast.error('Provide a clear reason (at least 5 characters) when returning an intake record.');
-      return;
-    }
-    const client = getSupabaseClient();
-    if (!client) return;
-    const { error } = await client
-      .from('enrollment_applications')
-      .update({ application_status: 'returned', remarks: returnReason.trim() })
-      .eq('id', selectedId);
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-    toast.success('Application returned to applicant with remarks.');
-    setSelectedId(null);
-    setReturnReason('');
-    await loadApplications();
-  }
-
-  const visibleRows = rows.filter((r) => statusFilter === 'all' || r.application_status === statusFilter);
-  const pagination = usePagination({
-    totalRecords: visibleRows.length,
-    initialPageSize: 10,
+      if (error) throw new Error(error.message);
+      const rows = data ?? [];
+      if (!canReview || rows.length === 0) return { rows, checks: [] };
+      const checks = await client.rpc('get_enrollment_readiness', { p_application_ids: rows.map((row) => row.id) });
+      if (checks.error) throw new Error(checks.error.message);
+      return { rows, checks: (checks.data ?? []) as Readiness[] };
+    },
   });
-  const pagedRows = visibleRows.slice(pagination.startIndex, pagination.endIndex);
+
+  const courseNames = useQuery({
+    queryKey: ['course-names-for-quota'],
+    enabled: isOnline && quotaStatuses.some((q) => q.courses.length > 0),
+    queryFn: async () => {
+      const client = getSupabaseClient();
+      if (!client) return {};
+      const { data, error } = await client.from('courses').select('id, name').returns<Array<{ id: string; name: string }>>();
+      if (error) throw new Error(error.message);
+      return Object.fromEntries((data ?? []).map((course) => [course.id, course.name]));
+    },
+  });
+
+  const selectedId = selected?.id;
+  const details = useQuery({
+    queryKey: ['enrollment-review-details', selectedId, selected?.version],
+    enabled: isOnline && Boolean(selected),
+    queryFn: async () => {
+      const client = getSupabaseClient();
+      if (!selected || !client) throw new Error('Select a learner to continue.');
+      const { data, error } = await client.from('learner_profiles').select('*')
+        .eq('user_id', selected.learner_user_id).returns<Record<string, unknown>[]>().maybeSingle();
+      if (error) throw new Error(error.message);
+      return { ...selected, learner_profiles: data };
+    },
+  });
+
+  const readiness = useQuery({
+    queryKey: ['enrollment-review-readiness', selectedId, selected?.version],
+    enabled: isOnline && canReview && Boolean(details.data) && Boolean(selectedId),
+    queryFn: async () => {
+      const client = getSupabaseClient();
+      if (!client || !selectedId) throw new Error('Select an application to continue.');
+      const result = await client.rpc('get_enrollment_readiness', { p_application_ids: [selectedId] });
+      if (result.error) throw new Error(result.error.message);
+      const rows = result.data as Readiness[] | null;
+      const check = rows?.[0];
+      if (!check) throw new Error('This application is no longer available for review.');
+      return check;
+    },
+  });
+
+  const refresh = async () => {
+    await Promise.all([
+      queue.refetch(),
+      queryClient.invalidateQueries({ queryKey: ['enrollment-review-readiness', selectedId] }),
+      queryClient.invalidateQueries({ queryKey: ['trainee-records'] }),
+    ]);
+    refetchQuotas();
+  };
+
+  const closeDetails = () => {
+    setSelected(null);
+    setReturning(false);
+    setReturnReason('');
+    setBatchPrompt(null);
+  };
+
+  const reviewAction = useMutation({
+    mutationFn: async (action: 'verify' | 'confirm' | 'confirm_next' | 'return') => {
+      const client = getSupabaseClient();
+      if (!client || !details.data || !isOnline || !canReview) throw new Error('Open the student details while online to continue.');
+      const row = details.data;
+      const viewed = await client.rpc('mark_enrollment_details_viewed', {
+        p_application_id: row.id,
+        p_application_version: row.version,
+        p_profile_version: row.learner_profiles?.version ?? null,
+      });
+      if (viewed.error) throw new Error(viewed.error.message);
+      const result = action === 'confirm' || action === 'confirm_next'
+        ? await client.rpc('confirm_enrollment_application', {
+            p_application_id: row.id,
+            p_accept_next_batch: action === 'confirm_next',
+          })
+        : await client.rpc('review_enrollment_application', {
+            p_application_id: row.id,
+            p_action: action,
+            p_reason: action === 'return' ? returnReason.trim() : null,
+          });
+      if (result.error) throw new Error(result.error.message);
+      return { action, row: result.data as EnrollmentRow };
+    },
+    onSuccess: async ({ action, row }) => {
+      if (action === 'verify') {
+        toast.success('Application verified. You can now confirm enrollment.');
+        setSelected((current) => current && { ...current, ...row });
+      } else {
+        toast.success(action === 'return' ? 'Application unsubmitted. The learner can see your reason.'
+          : `Enrollment confirmed. Scholar ID: ${row.scholar_id}.`);
+        closeDetails();
+      }
+      await refresh();
+    },
+    onError: (error: Error) => {
+      const parsed = parseConfirmError(error.message);
+      if (parsed.kind === 'next_batch') {
+        setBatchPrompt(parsed.text);
+      } else {
+        setBatchPrompt(null);
+        toast.error(parsed.kind === 'all_full'
+          ? 'All batches for this course are full. The verified application stays in the queue until a slot opens.'
+          : parsed.text);
+      }
+      void refresh();
+    },
+  });
+
+  const rows = queue.data?.rows ?? [];
+  const page = usePagination({ totalRecords: rows.length, initialPageSize: 10 });
+  const currentCheck = readiness.data;
+  const complete = currentCheck?.score === 100 && !readiness.isFetching && !readiness.isError;
+  const quotaFull = selected ? isConfirmBlocked(quotaStatuses, selected.institution_id, selected.course_id) : false;
+  const busy = reviewAction.isPending || !isOnline;
+  const canReturn = selected?.application_status === 'submitted';
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900">
-            <ClipboardCheck className="h-6 w-6 text-teal-700" />
-            Enrollment Verification &amp; Confirmation
-          </h1>
-          <p className="text-sm text-slate-500">
-            100% completeness gate, duplicate warning review without auto-merging, and atomic scholar ID confirmation.
-          </p>
-        </div>
-        <Button type="button" size="sm" variant="outline" onClick={loadApplications} disabled={loading}>
-          {loading ? 'Refreshing...' : 'Refresh Queue'}
+        <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900">
+          <ClipboardCheck className="h-6 w-6 text-teal-700" /> Enrollment Review
+        </h1>
+        <Button size="sm" variant="outline" disabled={!isOnline || queue.isFetching} onClick={() => void queue.refetch()}>
+          {queue.isFetching ? 'Refreshing…' : 'Refresh Queue'}
         </Button>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {(['all', 'submitted', 'verified', 'returned', 'confirmed'] as const).map((statusKey) => (
-          <Button
-            key={statusKey}
-            type="button"
-            size="sm"
-            variant={statusFilter === statusKey ? 'secondary' : 'outline'}
-            onClick={() => setStatusFilter(statusKey)}
-            className="capitalize"
-          >
-            {statusKey === 'verified' ? 'Verified Records' : statusKey === 'submitted' ? 'Submissions' : statusKey}
-          </Button>
-        ))}
-      </div>
-
-      <AppDialog
-        open={Boolean(batchPrompt)}
-        onOpenChange={(open) => !open && setBatchPrompt(null)}
-        title="Continue to the next batch?"
-        description={batchPrompt?.text}
-        footer={
-          <>
-            <Button type="button" variant="outline" onClick={() => setBatchPrompt(null)}>
-              No, stop here
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => {
-                const target = batchPrompt?.row;
-                setBatchPrompt(null);
-                if (target) void handleConfirm(target, true);
-              }}
-            >
-              Yes, continue
-            </Button>
-          </>
-        }
-      />
-
-      <AppDialog
-        open={Boolean(fullPrompt)}
-        onOpenChange={(open) => !open && setFullPrompt(null)}
-        title="All batches are full"
-        description={fullPrompt?.text}
-        footer={
-          <>
-            <Button type="button" variant="outline" onClick={() => setFullPrompt(null)}>
-              Close
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => {
-                const target = fullPrompt?.row;
-                setFullPrompt(null);
-                if (target) {
-                  setSelectedId(target.id);
-                  setReturnReason(FULL_BATCHES_RETURN_MESSAGE);
-                }
-              }}
-            >
-              Return with a message
-            </Button>
-          </>
-        }
-      />
-
-      <QuotaStatusPanel statuses={quotaStatuses} campusNames={campusNames} courseNames={courseNamesQuery.data ?? {}} />
-
-      {!canMutate && (
-        <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-          Read-only view: Only Registrar and Institutional / System Administrators can verify, return, or confirm enrollments.
-        </div>
-      )}
-
-      {selectedId && (
-        <Card className="border-amber-300 bg-amber-50/40">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Return Application for Corrections</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="space-y-1">
-              <Label htmlFor="return_reason">Missing Fields / Rejection Reason</Label>
-              <Input
-                id="return_reason"
-                value={returnReason}
-                onChange={(e) => setReturnReason(e.target.value)}
-                placeholder="Explain which MIS 03-01 fields or documents need correction..."
-              />
-            </div>
-            <div className="flex gap-2">
-              <Button size="sm" variant="destructive" onClick={handleReturn}>
-                Confirm Return
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => setSelectedId(null)}>
-                Cancel
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      )}
+      <QuotaStatusPanel statuses={quotaStatuses} campusNames={campusNames} courseNames={courseNames.data ?? {}} />
 
       <Card>
         <CardHeader>
-          <CardTitle>Intake Applications ({visibleRows.length})</CardTitle>
-          <CardDescription>Only verified records at 100% completeness may be confirmed by Registrar.</CardDescription>
+          <CardTitle>Applications for Review ({rows.length})</CardTitle>
+          <CardDescription>Open the student details to check requirements before verification and enrollment confirmation.</CardDescription>
         </CardHeader>
         <CardContent>
-          {visibleRows.length === 0 ? (
-            <p className="py-8 text-center text-sm text-slate-500">
-              {isSupabaseConfigured
-                ? 'No intake applications match the active status filter.'
-                : 'No active applications loaded. Connect Supabase project environment variables to query institutional rows.'}
-            </p>
-          ) : (
+          {queue.isError && <p role="alert" className="text-sm text-red-700">{queue.error.message}</p>}
+          {!isOnline && <p className="text-sm text-slate-600">Connect to the internet to review applications.</p>}
+          {!queue.isError && isOnline && rows.length === 0 && (
+            <p className="py-6 text-center text-sm text-slate-500">{queue.isFetching ? 'Loading applications…' : 'No applications awaiting review or confirmation.'}</p>
+          )}
+          {rows.length > 0 && (
             <>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200 text-xs text-slate-500 uppercase">
-                  <tr>
-                    <th className="py-2 pr-4">Reference</th>
-                    <th className="py-2 pr-4">Learner</th>
-                    <th className="py-2 pr-4">Completeness</th>
-                    <th className="py-2 pr-4">Status</th>
-                    <th className="py-2 pr-4">Scholar ID</th>
-                    <th className="py-2">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {pagedRows.map((row) => (
-                    <tr key={row.id}>
-                      <td className="py-2.5 pr-4 font-mono text-xs">{row.reference_no}</td>
-                      <td className="py-2.5 pr-4 font-medium">{row.learner_name}</td>
-                      <td className="py-2.5 pr-4">
-                        <Badge variant={row.record_completeness >= 100 ? 'success' : 'warning'}>
-                          {row.record_completeness}%
-                        </Badge>
-                      </td>
-                      <td className="py-2.5 pr-4 capitalize">{row.application_status}</td>
-                      <td className="py-2.5 pr-4 font-mono text-xs">{row.scholar_id ?? 'Pending'}</td>
-                      <td className="py-2.5">
-                        {canMutate && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {row.application_status === 'submitted' && (
-                              <Button size="sm" variant="outline" onClick={() => handleVerify(row)}>
-                                <CheckCircle2 className="h-3.5 w-3.5" /> Verify
-                              </Button>
-                            )}
-                            {row.application_status === 'verified' && (
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                onClick={() => handleConfirm(row)}
-                                disabled={isConfirmBlocked(quotaStatuses, row.institution_id, row.course_id)}
-                                title={isConfirmBlocked(quotaStatuses, row.institution_id, row.course_id) ? 'The quota is full. Raise the quota or wait for a slot to free up.' : undefined}
-                              >
-                                {isConfirmBlocked(quotaStatuses, row.institution_id, row.course_id) ? 'Quota full' : 'Confirm Scholar'}
-                              </Button>
-                            )}
-                            {row.application_status !== 'confirmed' && (
-                              <Button size="sm" variant="ghost" onClick={() => setSelectedId(row.id)}>
-                                Return
-                              </Button>
-                            )}
-                          </div>
-                        )}
-                      </td>
+                  <thead className="border-b text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="py-2 pr-4">Reference</th>
+                      <th className="py-2 pr-4">Learner</th>
+                      <th className="py-2 pr-4">Completeness</th>
+                      <th className="py-2 pr-4">Status</th>
+                      <th className="py-2">Action</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="mt-4 border-t border-slate-100 pt-4">
-              <Pagination
-                currentPage={pagination.currentPage}
-                totalPages={pagination.totalPages}
-                totalRecords={visibleRows.length}
-                pageSize={pagination.pageSize}
-                onPageChange={pagination.goToPage}
-                onPageSizeChange={pagination.setPageSize}
-              />
-            </div>
-          </>
-        )}
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {rows.slice(page.startIndex, page.endIndex).map((row) => {
+                      const check = queue.data?.checks.find((item) => item.application_id === row.id);
+                      return (
+                        <tr key={row.id}>
+                          <td className="py-2.5 pr-4 font-mono text-xs">{row.reference_no}</td>
+                          <td className="py-2.5 pr-4 font-medium">{row.learner_name}</td>
+                          <td className="py-2.5 pr-4">
+                            {check ? <Badge variant={check.score === 100 ? 'success' : 'warning'}>{check.score}%</Badge> : '—'}
+                            {check?.requirements.filter((r) => r.status !== 'Complete').map((r) => (
+                              <p key={r.key} className="mt-1 text-xs text-slate-600">{getDocumentLabel(r.key)} · {r.status}</p>
+                            ))}
+                          </td>
+                          <td className="py-2.5 pr-4 capitalize">{row.application_status.replaceAll('_', ' ')}</td>
+                          <td className="py-2.5">
+                            <Button size="sm" variant="outline" disabled={!isOnline} onClick={() => setSelected(row)}>
+                              <Eye className="h-3.5 w-3.5" /> View Details
+                            </Button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div className="mt-4 border-t border-slate-100 pt-4">
+                <Pagination currentPage={page.currentPage} totalPages={page.totalPages} totalRecords={rows.length}
+                  pageSize={page.pageSize} onPageChange={page.goToPage} onPageSizeChange={page.setPageSize} />
+              </div>
+            </>
+          )}
         </CardContent>
       </Card>
+
+      {selected && !details.data && (
+        <AppDialog open onOpenChange={(open) => !open && closeDetails()} title="Student Details"
+          description={details.error?.message ?? 'Loading the registration…'} />
+      )}
+      {details.data && (
+        <StudentDossierDrawer
+          key={details.data.id}
+          record={details.data}
+          canEdit={false}
+          canReviewDocuments={canReview}
+          onClose={closeDetails}
+          onUpdated={refresh}
+          reviewPanel={canReview && (
+            <section className="space-y-3 border-t bg-white px-6 py-4" aria-label="Enrollment decision">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-semibold">Verification Checklist</h3>
+                {currentCheck && <Badge variant={complete ? 'success' : 'warning'}>{currentCheck.score}% complete</Badge>}
+              </div>
+              {readiness.isError && <p role="alert" className="text-sm text-red-700">{readiness.error.message}</p>}
+              <ul className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-700">
+                {currentCheck?.requirements.map((item) => (
+                  <li key={item.key}>
+                    {getDocumentLabel(item.key)} · <strong>{item.status}</strong>
+                    {Boolean(item.missing_fields?.length) && <p className="text-xs">{item.missing_fields?.join(', ')}</p>}
+                  </li>
+                ))}
+              </ul>
+              {batchPrompt && <p className="text-sm text-amber-800">{batchPrompt}</p>}
+              {returning && (
+                <div className="space-y-1">
+                  <Label htmlFor="return_reason">Reason visible to the learner</Label>
+                  <Input id="return_reason" value={returnReason} onChange={(e) => setReturnReason(e.target.value)}
+                    placeholder="Explain what the learner needs to correct" />
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {returning ? (
+                  <>
+                    <Button size="sm" variant="destructive" disabled={busy || returnReason.trim().length < 5}
+                      onClick={() => reviewAction.mutate('return')}>Unsubmit Application</Button>
+                    <Button size="sm" variant="outline" onClick={() => setReturning(false)}>Back</Button>
+                  </>
+                ) : (
+                  <>
+                    {canReturn && (
+                      <>
+                        <Button size="sm" disabled={busy || !complete} onClick={() => reviewAction.mutate('verify')}>
+                          Verify Requirements
+                        </Button>
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => setReturning(true)}>Return / Unsubmit</Button>
+                      </>
+                    )}
+                    {selected?.application_status === 'verified' && (
+                      <Button size="sm" disabled={busy || !complete || quotaFull}
+                        onClick={() => reviewAction.mutate(batchPrompt ? 'confirm_next' : 'confirm')}>
+                        {quotaFull ? 'Quota Full' : batchPrompt ? 'Confirm in Next Batch' : 'Confirm Enrollment'}
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
+            </section>
+          )}
+        />
+      )}
     </div>
   );
 }
 
 interface TraineeRecordRow extends FullTraineeRecordRow {
+  completed_at?: string | null;
   learner_profiles?: {
     uli_number: string | null;
     first_name: string;
@@ -430,6 +378,8 @@ export function TraineeRecordsPage() {
   const [tab, setTab] = React.useState<'directory' | 'forwarding'>('directory');
   const [search, setSearch] = React.useState('');
   const [showArchived, setShowArchived] = React.useState(false);
+  const [completingRow, setCompletingRow] = React.useState<TraineeRecordRow | null>(null);
+  const [completionReason, setCompletionReason] = React.useState('');
   const [selectedRecord, setSelectedRecord] = React.useState<TraineeRecordRow | null>(null);
   const [editingRow, setEditingRow] = React.useState<TraineeRecordRow | null>(null);
   const [uliInput, setUliInput] = React.useState('');
@@ -453,7 +403,7 @@ export function TraineeRecordsPage() {
           .equals(profile.id)
           .toArray();
         return cached
-          .filter((row) => showArchived || !row.archivedAt)
+          .filter((row) => traineeStatuses.includes(row.applicationStatus) && (showArchived || !row.archivedAt))
           .map((row) => ({
             id: row.applicationId,
             reference_no: row.referenceNo,
@@ -477,11 +427,12 @@ export function TraineeRecordsPage() {
       let query = client
         .from('enrollment_applications')
         .select(
-          'id, reference_no, learner_user_id, institution_id, course_id, learner_name, email, application_status, record_completeness, scholar_id, forwarding_id, archived_at, courses(name, code), institutions(name, code)',
+          'id, reference_no, learner_user_id, institution_id, course_id, learner_name, email, application_status, record_completeness, scholar_id, forwarding_id, archived_at, completed_at, courses(name, code), institutions(name, code)',
         )
         .order('created_at', { ascending: false })
         .limit(100);
 
+      query = query.in('application_status', traineeStatuses);
       if (!showArchived) {
         query = query.is('archived_at', null);
       }
@@ -671,6 +622,25 @@ export function TraineeRecordsPage() {
     onError: (err: Error) => toast.error(err.message),
   });
 
+  const completeCourse = useMutation({
+    mutationFn: async (row: TraineeRecordRow) => {
+      const client = getSupabaseClient();
+      if (!client || !isOnline) throw new Error('Connect to the internet to complete an enrollment.');
+      const { error } = await client.rpc('complete_enrollment_course', { p_application_id: row.id, p_reason: completionReason.trim() });
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: async () => {
+      setCompletingRow(null);
+      setCompletionReason('');
+      toast.success('Course completed. The enrollment is now in the archive.');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['trainee-records'] }),
+        queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
+      ]);
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
   const forwardBatchMutation = useMutation({
     mutationFn: async () => {
       const client = getSupabaseClient();
@@ -780,6 +750,19 @@ export function TraineeRecordsPage() {
 
   return (
     <div className="space-y-6">
+      <AppDialog open={Boolean(completingRow)} onOpenChange={(open) => !open && setCompletingRow(null)}
+        title="Confirm course completion"
+        description={`Archive ${completingRow?.learner_name ?? 'the learner'}’s completed enrollment. Their existing account can be used to apply for another course.`}
+        footer={<>
+          <Button variant="outline" disabled={completeCourse.isPending} onClick={() => setCompletingRow(null)}>Back</Button>
+          <Button disabled={completeCourse.isPending || completionReason.trim().length < 5} onClick={() => completingRow && completeCourse.mutate(completingRow)}>
+            Mark Complete
+          </Button>
+        </>}>
+        <Label htmlFor="completion_reason">Completion evidence or notes</Label>
+        <Input id="completion_reason" className="mt-1" value={completionReason} onChange={(event) => setCompletionReason(event.target.value)}
+          placeholder="For example, checked the final training record" />
+      </AppDialog>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900">
@@ -935,7 +918,7 @@ export function TraineeRecordsPage() {
                           <td className="py-2.5 pr-4 font-medium">{row.learner_name}</td>
                           <td className="py-2.5 pr-4 font-mono text-xs">{row.scholar_id ?? 'Pending'}</td>
                           <td className="py-2.5 pr-4 font-mono text-xs">{row.learner_profiles?.uli_number ?? 'Unassigned'}</td>
-                          <td className="py-2.5 pr-4 capitalize">{row.application_status}</td>
+                          <td className="py-2.5 pr-4 capitalize">{row.completed_at ? 'Completed' : row.application_status}</td>
                           <td className="py-2.5">
                             <div className="flex flex-wrap gap-1.5">
                               <Button
@@ -969,9 +952,16 @@ export function TraineeRecordsPage() {
                                       <Lock className="h-3 w-3" /> ULI Locked
                                     </span>
                                   )}
-                                  <Button type="button" size="sm" variant="ghost" onClick={() => archiveToggleMutation.mutate(row)}>
-                                    <Archive className="h-3.5 w-3.5" /> {row.archived_at ? 'Restore' : 'Archive'}
-                                  </Button>
+                                  {!row.completed_at && (
+                                    <>
+                                      <Button type="button" size="sm" variant="ghost" disabled={!isOnline || archiveToggleMutation.isPending}
+                                        onClick={() => archiveToggleMutation.mutate(row)}>
+                                        <Archive className="h-3.5 w-3.5" /> {row.archived_at ? 'Restore' : 'Archive'}
+                                      </Button>
+                                      <Button type="button" size="sm" variant="outline" disabled={!isOnline}
+                                        onClick={() => { setCompletionReason(''); setCompletingRow(row); }}>Mark Course Complete</Button>
+                                    </>
+                                  )}
                                 </>
                               )}
                               <Button type="button" size="sm" variant="ghost" onClick={() => handleCheckDuplicates(row)}>

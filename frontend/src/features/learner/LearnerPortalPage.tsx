@@ -7,6 +7,7 @@ import timeGridPlugin from '@fullcalendar/timegrid';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Award,
+  Bell,
   BookOpen,
   CalendarDays,
   CheckCircle2,
@@ -50,6 +51,23 @@ interface LearnerEnrollmentSummary {
   institutions?: { name?: string; code?: string } | Array<{ name?: string; code?: string }> | null;
 }
 
+interface EnrollmentActivity {
+  id: string;
+  reference_no: string;
+  to_status: 'verified' | 'confirmed' | 'returned' | 'cancelled' | 'completed';
+  reason: string | null;
+  created_at: string;
+  enrollment_applications: { learner_user_id: string };
+}
+
+const enrollmentActivityLabels: Record<EnrollmentActivity['to_status'], string> = {
+  verified: 'Requirements Verified',
+  confirmed: 'Enrollment Confirmed',
+  returned: 'Application Returned for Corrections',
+  cancelled: 'Enrollment Cancelled',
+  completed: 'Course Completed',
+};
+
 interface OwnCompetencyRow {
   id: string;
   status: string;
@@ -85,6 +103,7 @@ export function LearnerPortalPage() {
 
   const enrollmentQuery = useQuery<LearnerEnrollmentSummary | null>({
     queryKey: ['learner-own-enrollment', userId],
+    refetchInterval: 30_000,
     enabled: isSupabaseConfigured && isOnline && Boolean(userId),
     queryFn: async () => {
       const client = getSupabaseClient();
@@ -100,6 +119,25 @@ export function LearnerPortalPage() {
         .maybeSingle();
       if (error) throw new Error(error.message);
       return data ?? null;
+    },
+  });
+
+  const activity = useQuery({
+    queryKey: ['learner-enrollment-activity', userId],
+    enabled: isSupabaseConfigured && isOnline && Boolean(userId),
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      const client = getSupabaseClient();
+      if (!client) return [];
+      const { data, error } = await client.from('enrollment_status_histories')
+        .select('id, reference_no, to_status, reason, created_at, enrollment_applications!inner(learner_user_id)')
+        .eq('enrollment_applications.learner_user_id', userId)
+        .in('to_status', Object.keys(enrollmentActivityLabels))
+        .order('created_at', { ascending: false })
+        .limit(10)
+        .returns<EnrollmentActivity[]>();
+      if (error) throw new Error(error.message);
+      return data ?? [];
     },
   });
 
@@ -143,7 +181,7 @@ export function LearnerPortalPage() {
   );
 
   const ownApp = React.useMemo<LearnerEnrollmentSummary | null>(() => {
-    if (isOnline && enrollmentQuery.data) return enrollmentQuery.data;
+    if (isOnline && enrollmentQuery.data !== undefined) return enrollmentQuery.data;
     const snapApp = cachedLearnerSnapshot?.enrollmentApp;
     if (!snapApp) return null;
     const scholarIdStr = asText(snapApp.scholar_id);
@@ -505,6 +543,7 @@ export function LearnerPortalPage() {
 
       {/* ================= HOME ================= */}
       {tab === 'overview' && (
+        <>
         <ScholarHome
           fullName={profile?.fullName ?? 'Scholar'}
           roleLabel={profile ? ROLE_LABELS[profile.role] : 'Scholar'}
@@ -542,6 +581,33 @@ export function LearnerPortalPage() {
             contactNumber: asText(ownProfileData?.contact_number) || null,
           }}
         />
+        {Boolean(activity.data?.length) && (
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="flex items-center gap-2 text-base"><Bell className="h-4 w-4" /> Enrollment Notifications</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <ul className="divide-y divide-slate-100">
+                {activity.data?.map((event) => (
+                  <li key={event.id} className="py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <p className="text-sm font-semibold">{enrollmentActivityLabels[event.to_status]}</p>
+                      <time className="text-xs text-slate-500" dateTime={event.created_at}>{formatShortDateTime(event.created_at)}</time>
+                    </div>
+                    {event.reason && <p className="mt-1 text-sm text-slate-600">{event.reason}</p>}
+                    <p className="mt-1 font-mono text-xs text-slate-500">{event.reference_no}</p>
+                    {event === activity.data?.[0] && (event.to_status === 'returned' || (!ownApp && event.to_status === 'completed')) && (
+                      <Button className="mt-2" size="sm" variant="outline" onClick={() => setTab('intake')}>
+                        {event.to_status === 'completed' ? 'Apply for a New Course' : 'Open Registration'}
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </CardContent>
+          </Card>
+        )}
+        </>
       )}
 
       {/* ================= TAB 2: REGISTRATION INTAKE (MIS 03-01) ================= */}

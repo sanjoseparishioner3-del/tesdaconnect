@@ -14,7 +14,6 @@ import { useConnectivityStore } from '@/stores/connectivityStore';
 import {
   BATCH_CAPACITY,
   batchFill,
-  buildBatchCode,
   currentSchoolYear,
   freeBatchNumbers,
   friendlyBatchError,
@@ -73,7 +72,7 @@ function fmt(value: string | null): string {
 }
 
 function emptyForm() {
-  return { courseId: '', schoolYear: currentSchoolYear(), batchNumber: '1', startsAt: '', endsAt: '', hours: '', venue: '' };
+  return { courseId: '', schoolYear: currentSchoolYear(), startsAt: '', endsAt: '', hours: '', venue: '' };
 }
 
 export function BatchManagementPage() {
@@ -162,24 +161,32 @@ export function BatchManagementPage() {
     .filter((b) => b.course_id === form.courseId && b.school_year === form.schoolYear.trim())
     .map((b) => b.batch_number);
   const freeNumbers = freeBatchNumbers(usedNumbers);
-  const previewCode =
-    chosenCourse && /^\d{4}(-\d{4})?$/.test(form.schoolYear.trim())
-      ? buildBatchCode(chosenCourse.code, chosenCourse.qualification_level, form.schoolYear.trim(), Number.parseInt(form.batchNumber, 10) || 1)
-      : null;
+  const nextBatchNumber = freeNumbers[0];
+  const codePreview = useQuery({
+    queryKey: ['next-batch-code', chosenCourse?.institution_id],
+    enabled: createOpen && isOnline && Boolean(chosenCourse),
+    queryFn: async () => {
+      const client = getSupabaseClient();
+      if (!client || !chosenCourse) return null;
+      const result = await client.rpc('get_next_batch_code', { p_institution_id: chosenCourse.institution_id });
+      if (result.error) throw new Error(result.error.message);
+      const rows = result.data as Array<{ last_code: string | null; next_code: string }> | null;
+      return rows?.[0] ?? null;
+    },
+  });
 
   const refresh = React.useCallback(async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['batch-management-batches'] }),
       queryClient.invalidateQueries({ queryKey: ['batch-management-fill'] }),
       queryClient.invalidateQueries({ queryKey: ['live-training-batches'] }),
+      queryClient.invalidateQueries({ queryKey: ['next-batch-code'] }),
     ]);
   }, [queryClient]);
 
   const openCreate = () => {
     const first = courses[0];
     const next = { ...emptyForm(), courseId: first?.id ?? '', hours: first?.training_hours ? String(first.training_hours) : '' };
-    const free = freeBatchNumbers(batches.filter((b) => b.course_id === next.courseId && b.school_year === next.schoolYear).map((b) => b.batch_number));
-    next.batchNumber = String(free[0] ?? 1);
     setForm(next);
     setFormError(null);
     setCreateOpen(true);
@@ -189,10 +196,10 @@ export function BatchManagementPage() {
     mutationFn: async () => {
       const client = getSupabaseClient();
       if (!client || !profile) throw new Error('Sign in to continue.');
-      const problem = validateBatchForm(form, freeNumbers);
+      if (!nextBatchNumber) throw new Error('All batches for this course and school year already exist.');
+      const problem = validateBatchForm({ ...form, batchNumber: String(nextBatchNumber) }, freeNumbers);
       if (problem) throw new Error(problem);
       if (!chosenCourse) throw new Error('Choose the course for this batch.');
-      const n = Number.parseInt(form.batchNumber, 10);
       const schoolYear = form.schoolYear.trim();
       if (form.venue.trim() && form.startsAt && form.endsAt) {
         const overlap = await client.rpc('detect_batch_schedule_conflicts', {
@@ -209,10 +216,9 @@ export function BatchManagementPage() {
         institution_id: chosenCourse.institution_id,
         course_id: chosenCourse.id,
         school_year: schoolYear,
-        batch_number: n,
-        // The database rebuilds the code and name from the course, school year and number.
-        code: buildBatchCode(chosenCourse.code, chosenCourse.qualification_level, schoolYear, n),
-        name: `Batch ${n}`,
+        // The database replaces placeholders with the assigned campus code and batch name.
+        code: '',
+        name: '',
         capacity: BATCH_CAPACITY,
         scheduled_hours: form.hours.trim() ? Number.parseInt(form.hours, 10) : null,
         venue: form.venue.trim() || null,
@@ -445,13 +451,13 @@ export function BatchManagementPage() {
         open={createOpen}
         onOpenChange={(open) => !createMutation.isPending && setCreateOpen(open)}
         title="Create batch"
-        description="Pick the course, school year and batch number. The batch code is made for you."
+        description="Choose the course and school year. The system assigns the next batch and campus code."
         footer={
           <>
             <Button type="button" variant="outline" onClick={() => setCreateOpen(false)} disabled={createMutation.isPending}>
               Cancel
             </Button>
-            <Button type="button" variant="secondary" onClick={() => createMutation.mutate()} disabled={createMutation.isPending}>
+            <Button type="button" variant="secondary" onClick={() => createMutation.mutate()} disabled={createMutation.isPending || !codePreview.data || !nextBatchNumber}>
               {createMutation.isPending ? 'Creating…' : 'Create batch'}
             </Button>
           </>
@@ -465,8 +471,7 @@ export function BatchManagementPage() {
               value={form.courseId}
               onChange={(e) => {
                 const course = courseById.get(e.target.value);
-                const free = freeBatchNumbers(batches.filter((b) => b.course_id === e.target.value && b.school_year === form.schoolYear.trim()).map((b) => b.batch_number));
-                setForm((f) => ({ ...f, courseId: e.target.value, batchNumber: String(free[0] ?? 1), hours: course?.training_hours ? String(course.training_hours) : f.hours }));
+                setForm((f) => ({ ...f, courseId: e.target.value, hours: course?.training_hours ? String(course.training_hours) : f.hours }));
               }}
               className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-base sm:h-10 sm:text-sm"
             >
@@ -485,27 +490,16 @@ export function BatchManagementPage() {
               <Input id="bm_year" value={form.schoolYear} onChange={(e) => setForm((f) => ({ ...f, schoolYear: e.target.value }))} placeholder="2026" className="h-11 text-base sm:h-10 sm:text-sm" />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="bm_number">Batch number</Label>
-              <select
-                id="bm_number"
-                value={form.batchNumber}
-                onChange={(e) => setForm((f) => ({ ...f, batchNumber: e.target.value }))}
-                className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-base sm:h-10 sm:text-sm"
-              >
-                {Array.from({ length: MAX_BATCHES_PER_COURSE_YEAR }, (_, i) => i + 1).map((n) => (
-                  <option key={n} value={n} disabled={!freeNumbers.includes(n)}>
-                    Batch {n}
-                    {freeNumbers.includes(n) ? '' : ' (already made)'}
-                  </option>
-                ))}
-              </select>
+              <Label htmlFor="bm_number">Next batch</Label>
+              <Input id="bm_number" readOnly value={nextBatchNumber ? `Batch ${nextBatchNumber}` : 'All batches created'} />
             </div>
           </div>
-          {previewCode && (
-            <p className="rounded-lg bg-slate-50 p-2.5 text-sm text-slate-700">
-              Batch code: <strong className="font-mono text-slate-900">{previewCode}</strong>
-              <span className="block text-xs text-slate-500">Up to {BATCH_CAPACITY} scholars.</span>
-            </p>
+          {codePreview.isError && <p role="alert" className="text-sm text-red-700">{codePreview.error.message}</p>}
+          {codePreview.data && (
+            <div className="rounded-lg bg-slate-50 p-2.5 text-sm text-slate-700">
+              <p>Last assigned code <strong className="font-mono">{codePreview.data.last_code ?? 'None yet'}</strong></p>
+              <p>Next available code <strong className="font-mono">{codePreview.data.next_code}</strong></p>
+            </div>
           )}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">

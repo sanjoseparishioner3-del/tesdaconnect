@@ -75,11 +75,13 @@ interface DbDocRow {
 interface StudentDossierDrawerProps {
   record: FullTraineeRecordRow;
   canEdit: boolean;
+  canReviewDocuments?: boolean;
+  reviewPanel?: React.ReactNode;
   onClose: () => void;
   onUpdated: () => Promise<void> | void;
 }
 
-export function StudentDossierDrawer({ record, canEdit, onClose, onUpdated }: StudentDossierDrawerProps) {
+export function StudentDossierDrawer({ record, canEdit, canReviewDocuments = canEdit, reviewPanel, onClose, onUpdated }: StudentDossierDrawerProps) {
   const profile = useAuthStore((s) => s.profile);
   const isOnline = useConnectivityStore((s) => s.isOnline);
   const queryClient = useQueryClient();
@@ -401,7 +403,7 @@ export function StudentDossierDrawer({ record, canEdit, onClose, onUpdated }: St
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
 
-  async function handleReviewDocument(doc: DbDocRow, status: 'verified' | 'rejected') {
+  async function handleReviewDocument(doc: DbDocRow, status: 'approved' | 'rejected') {
     const client = getSupabaseClient();
     if (!client || !profile) return;
     const remarks =
@@ -418,7 +420,9 @@ export function StudentDossierDrawer({ record, canEdit, onClose, onUpdated }: St
         reviewed_by_user_id: profile.id,
         reviewed_at: new Date().toISOString(),
       })
-      .eq('id', doc.id);
+      .eq('id', doc.id)
+      .select('id')
+      .single();
 
     if (error) {
       toast.error(error.message);
@@ -426,6 +430,7 @@ export function StudentDossierDrawer({ record, canEdit, onClose, onUpdated }: St
     }
     toast.success(`Document marked as ${status}.`);
     await queryClient.invalidateQueries({ queryKey: ['student-dossier-docs', record.learner_user_id] });
+    if (reviewPanel) await onUpdated();
   }
 
   const mis0301Values: Partial<Mis0301Values> = {
@@ -702,7 +707,7 @@ export function StudentDossierDrawer({ record, canEdit, onClose, onUpdated }: St
                               {getDocumentLabel(doc.document_type)} · {(doc.size_bytes / 1024).toFixed(1)} KB · {formatShortDateTime(doc.created_at)}
                             </p>
                           </div>
-                          <Badge variant={doc.status === 'verified' ? 'success' : doc.status === 'rejected' ? 'destructive' : 'warning'}>
+                          <Badge variant={['approved', 'verified'].includes(doc.status) ? 'success' : doc.status === 'rejected' ? 'destructive' : 'warning'}>
                             {doc.status}
                           </Badge>
                         </div>
@@ -714,12 +719,12 @@ export function StudentDossierDrawer({ record, canEdit, onClose, onUpdated }: St
                           <Button type="button" size="sm" variant="outline" onClick={() => void handlePreviewOrDownloadDoc(doc, 'download')}>
                             <Download className="h-3.5 w-3.5" /> Download
                           </Button>
-                          {canEdit && (
+                          {canReviewDocuments && isOnline && (
                             <>
-                              <Button type="button" size="sm" variant="secondary" onClick={() => void handleReviewDocument(doc, 'verified')}>
+                              <Button type="button" size="sm" variant="secondary" disabled={doc.status === 'approved'} onClick={() => void handleReviewDocument(doc, 'approved')}>
                                 <CheckCircle2 className="h-3.5 w-3.5" /> Approve
                               </Button>
-                              <Button type="button" size="sm" variant="ghost" onClick={() => void handleReviewDocument(doc, 'rejected')}>
+                              <Button type="button" size="sm" variant="ghost" disabled={record.application_status === 'verified'} onClick={() => void handleReviewDocument(doc, 'rejected')}>
                                 <XCircle className="h-3.5 w-3.5" /> Return
                               </Button>
                             </>
@@ -775,6 +780,7 @@ export function StudentDossierDrawer({ record, canEdit, onClose, onUpdated }: St
             </div>
           )}
           </div>
+          {reviewPanel}
         </div>
       </MinimizableModal>
 

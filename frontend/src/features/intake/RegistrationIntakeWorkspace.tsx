@@ -1,4 +1,5 @@
 import React from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
   AlertCircle,
@@ -21,6 +22,7 @@ import { Mis0301FormPreview } from '@/components/forms/Mis0301FormPreview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { AppDialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { offlineDb, type LocalDraftRecord } from '@/lib/db/dexie';
@@ -45,6 +47,7 @@ import {
 } from '@/lib/forms/mis0301Schema';
 import { getSupabaseClient } from '@/lib/supabase';
 import { enqueueMutation, generateStableId } from '@/lib/sync/syncEngine';
+import { refreshReactiveQueueCounts } from '@/lib/sync/connectivityMonitor';
 import { triggerForegroundSync } from '@/lib/sync/supabaseTransport';
 import { asText, formatShortDateTime } from '@/lib/utils';
 import { useAuthStore } from '@/stores/authStore';
@@ -139,6 +142,7 @@ function mapSnapshotToMis0301(
 }
 
 export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: boolean }) {
+  const queryClient = useQueryClient();
   const profile = useAuthStore((s) => s.profile);
   const isOnline = useConnectivityStore((s) => s.isOnline);
   const userId = profile?.id ?? '';
@@ -152,6 +156,11 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
   const [clientDraftId, setClientDraftId] = React.useState<string>(() => generateStableId());
   const [targetLearnerUserId, setTargetLearnerUserId] = React.useState<string>('');
   const [applicationStatus, setApplicationStatus] = React.useState<string>('draft');
+  const [applicationId, setApplicationId] = React.useState<string | null>(null);
+  const [applicationRemarks, setApplicationRemarks] = React.useState('');
+  const [completedCourses, setCompletedCourses] = React.useState<string[]>([]);
+  const [confirmCancel, setConfirmCancel] = React.useState(false);
+  const [cancelling, setCancelling] = React.useState(false);
   const [previewMode, setPreviewMode] = React.useState<Mis0301RenderMode>('filled');
   const [institutions, setInstitutions] = React.useState<InstitutionOption[]>(
     (profile?.institutions ?? []).map((i) => ({ id: i.institutionId, code: i.code, name: i.name })),
@@ -228,7 +237,7 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
             setExistingLearners(learners);
           }
         } else if (!hydratedOnce) {
-          const [lpRes, appRes] = await Promise.all([
+          const [lpRes, appRes, completedRes] = await Promise.all([
             client
               .from('learner_profiles')
               .select('*')
@@ -244,12 +253,18 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
               .limit(1)
               .returns<Record<string, unknown>[]>()
               .maybeSingle(),
+            client.from('enrollment_applications').select('course_id').eq('learner_user_id', userId)
+              .not('completed_at', 'is', null).returns<Array<{ course_id: string | null }>>(),
           ]);
 
           if (active && (lpRes.data || appRes.data)) {
             const appData = appRes.data ?? null;
+            const completed = (completedRes.data ?? []).flatMap((row) => row.course_id ? [row.course_id] : []);
+            setCompletedCourses(completed);
+            setApplicationId(asText(appData?.id) || null);
+            setApplicationRemarks(asText(appData?.remarks));
             if (typeof appData?.client_draft_id === 'string') setClientDraftId(appData.client_draft_id);
-            setApplicationStatus(asText(appData?.application_status, 'draft'));
+            setApplicationStatus(asText(appData?.application_status, completed.length ? 'completed' : 'draft'));
             const mapped = mapSnapshotToMis0301(
               lpRes.data ?? null,
               appData,
@@ -257,7 +272,7 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
               profile?.fullName,
               profile?.email,
             );
-            form.reset(mapped);
+            form.reset(appData ? mapped : { ...mapped, course_id: '', course_name: '', privacy_consent: false });
             setHydratedOnce(true);
             return;
           }
@@ -269,6 +284,9 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
         const cached = await offlineDb.cachedLearnerRecords.get(userId);
         if (active && cached) {
           setApplicationStatus(asText(cached.enrollmentApp?.application_status, 'draft'));
+          setApplicationId(asText(cached.enrollmentApp?.id) || null);
+          setApplicationRemarks(asText(cached.enrollmentApp?.remarks));
+          if (typeof cached.enrollmentApp?.client_draft_id === 'string') setClientDraftId(cached.enrollmentApp.client_draft_id);
           const mapped = mapSnapshotToMis0301(
             cached.learnerProfile,
             cached.enrollmentApp,
@@ -403,6 +421,9 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
         institutionId: values.institution_id || defaultInstId || null,
         learnerProfile: values,
         enrollmentApp: {
+          id: applicationId,
+          client_draft_id: clientDraftId,
+          remarks: applicationRemarks,
           course_id: values.course_id,
           scholarship_package: values.scholarship_package,
           application_status: applicationStatus || 'draft',
@@ -418,10 +439,66 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
   function handleResumeDraft(draftId: string) {
     const found = savedDrafts.find((d) => d.clientDraftId === draftId);
     if (!found) return;
+    if (found.clientDraftId !== clientDraftId) {
+      setApplicationId(null);
+      setApplicationRemarks('');
+      setApplicationStatus(found.status === 'ready_to_sync' ? 'submitted' : 'draft');
+    }
     setClientDraftId(found.clientDraftId);
     setTargetLearnerUserId(asText(found.payload.target_learner_user_id));
     form.reset({ ...createEmptyMis0301Values(defaultInstId), ...(found.payload as Partial<Mis0301Values>) });
     toast.info(`Resumed local draft "${found.title}".`);
+  }
+
+  function startNewApplication() {
+    setApplicationId(null);
+    setApplicationRemarks('');
+    setApplicationStatus('draft');
+    setClientDraftId(generateStableId());
+    setStep(0);
+    form.reset({ ...form.getValues(), course_id: '', course_name: '', privacy_consent: false });
+  }
+
+  async function cancelApplication() {
+    if (!userId || isStaff || cancelling) return;
+    setCancelling(true);
+    try {
+      const pending = await offlineDb.syncOutbox.where('userId').equals(userId)
+        .filter((item) => item.entityType === 'trainee_intake' && item.entityId === clientDraftId).toArray();
+      const needsServer = Boolean(applicationId || pending.length || applicationStatus !== 'draft');
+      if (needsServer) {
+        const client = getSupabaseClient();
+        if (!client || !isOnline) throw new Error('Connect to the internet to cancel a submitted or queued application.');
+        const { error } = await client.rpc('cancel_own_enrollment', {
+          p_client_draft_id: clientDraftId,
+          p_institution_id: pending[0]?.payload.institution_id || form.getValues('institution_id'),
+          p_application_id: applicationId,
+        });
+        if (error) throw new Error(error.message);
+      }
+      await offlineDb.transaction('rw', offlineDb.localDrafts, offlineDb.syncOutbox, offlineDb.cachedLearnerRecords, offlineDb.conflicts, async () => {
+        await offlineDb.localDrafts.delete(clientDraftId);
+        await offlineDb.syncOutbox.bulkDelete(pending.map((item) => item.mutationId));
+        await offlineDb.conflicts.filter((item) => item.userId === userId && item.entityType === 'trainee_intake'
+          && item.entityId === clientDraftId).delete();
+        const cached = await offlineDb.cachedLearnerRecords.get(userId);
+        if (cached?.enrollmentApp?.client_draft_id === clientDraftId || (applicationId && cached?.enrollmentApp?.id === applicationId)) {
+          await offlineDb.cachedLearnerRecords.update(userId, { enrollmentApp: null });
+        }
+      });
+      await refreshReactiveQueueCounts();
+      await queryClient.invalidateQueries({ queryKey: ['learner-own-enrollment', userId] });
+      await queryClient.invalidateQueries({ queryKey: ['learner-enrollment-activity', userId] });
+      setConfirmCancel(false);
+      startNewApplication();
+      if (isOnline) setHydratedOnce(false);
+      if (completedCourses.length) setApplicationStatus('completed');
+      toast.success(needsServer ? 'Enrollment application cancelled.' : 'Draft cancelled.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not cancel the application.');
+    } finally {
+      setCancelling(false);
+    }
   }
 
   async function onSubmit(values: Mis0301Values) {
@@ -433,7 +510,12 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
       toast.warning('Select a learner account before submitting registration.');
       return;
     }
+    if (applicationStatus === 'completed' || completedCourses.includes(values.course_id)) {
+      toast.error('Start a new application and select a different course.');
+      return;
+    }
     const nowIso = new Date().toISOString();
+    const statusAfterSubmit = ['verified', 'confirmed'].includes(applicationStatus) ? applicationStatus : 'submitted';
 
     const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     let resolvedInstId = values.institution_id;
@@ -479,15 +561,17 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
         institutionId: values.institution_id,
         learnerProfile: values,
         enrollmentApp: {
+          id: applicationId,
+          client_draft_id: clientDraftId,
           institution_id: values.institution_id,
           course_id: values.course_id,
           scholarship_package: values.scholarship_package,
-          application_status: 'submitted',
+          application_status: statusAfterSubmit,
           courses: values.course_name ? { name: values.course_name } : null,
         },
         updatedAt: nowIso,
       });
-      setApplicationStatus('submitted');
+      setApplicationStatus(statusAfterSubmit);
     }
 
     const mutation = await enqueueMutation({
@@ -510,6 +594,8 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
     const queued = await offlineDb.syncOutbox.get(mutation.mutationId);
     if (!queued) {
       toast.success('Registration uploaded successfully.');
+      await queryClient.invalidateQueries({ queryKey: ['learner-own-enrollment', userId] });
+      await queryClient.invalidateQueries({ queryKey: ['learner-enrollment-activity', userId] });
     } else if (useConnectivityStore.getState().syncStatus === 'reauth_required') {
       toast.warning('Registration saved on this device. Sign in online from Sync Center to upload.');
     } else if (queued.status === 'failed' || queued.status === 'conflict') {
@@ -520,10 +606,9 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
   }
 
   const filteredCourses = React.useMemo(() => {
-    if (!watchedValues.institution_id) return courses;
-    const subset = courses.filter((c) => c.institution_id === watchedValues.institution_id);
-    return subset;
-  }, [courses, watchedValues.institution_id]);
+    return courses.filter((c) => (!watchedValues.institution_id || c.institution_id === watchedValues.institution_id)
+      && !completedCourses.includes(c.id));
+  }, [courses, completedCourses, watchedValues.institution_id]);
 
   return (
     <div className="space-y-5">
@@ -556,6 +641,38 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
         </div>
       )}
 
+      {!isStaff && applicationStatus === 'completed' && (
+        <Card>
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div>
+              <p className="font-semibold">Your previous course is complete</p>
+              <p className="text-sm text-slate-600">Use this account to apply for a different course.</p>
+            </div>
+            <Button type="button" onClick={startNewApplication}>Apply for a New Course</Button>
+          </CardContent>
+        </Card>
+      )}
+      {!isStaff && applicationStatus === 'returned' && (
+        <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+          Returned for corrections. {applicationRemarks}
+        </p>
+      )}
+      {!isStaff && ['draft', 'submitted', 'returned', 'verified'].includes(applicationStatus)
+        && (applicationStatus !== 'draft' || applicationId || form.formState.isDirty || savedDrafts.some((draft) => draft.clientDraftId === clientDraftId)) && (
+          <div className="flex justify-end">
+            <Button type="button" variant="outline" size="sm" disabled={form.formState.isSubmitting || cancelling}
+              onClick={() => setConfirmCancel(true)}>Cancel Enrollment</Button>
+          </div>
+      )}
+      <AppDialog open={confirmCancel} onOpenChange={(open) => !open && !cancelling && setConfirmCancel(false)}
+        title="Cancel this enrollment?"
+        description="This removes the application from the review queue and removes its saved draft from this device."
+        footer={<>
+          <Button type="button" variant="outline" disabled={cancelling} onClick={() => setConfirmCancel(false)}>Keep Application</Button>
+          <Button type="button" variant="destructive" disabled={cancelling} onClick={() => void cancelApplication()}>
+            {cancelling ? 'Cancelling…' : 'Cancel Enrollment'}
+          </Button>
+        </>} />
       {!isStaff && <EnrollmentWindowBanner institutionId={watchedValues.institution_id || null} courseId={watchedValues.course_id || null} isOnline={isOnline} />}
 
       {/* Quick MIS 03-01 View / Print / PDF Toolbar */}
@@ -1076,7 +1193,11 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
                           }
                         }}
                       >
-                        <option value="">-- Select qualification / course --</option>
+                        <option value="">
+                            {completedCourses.length > 0 && filteredCourses.length === 0
+                              ? 'No other course is available at this campus'
+                              : 'Select a qualification or course'}
+                          </option>
                         {filteredCourses.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.code} — {c.name}
@@ -1169,7 +1290,7 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
               <Button type="button" variant="outline" size="sm" onClick={() => void handleSaveDraftLocally()}>
                 <Save className="h-4 w-4" /> Save Draft
               </Button>
-              <Button type="submit" variant="secondary" size="sm" disabled={form.formState.isSubmitting}>
+              <Button type="submit" variant="secondary" size="sm" disabled={form.formState.isSubmitting || cancelling || applicationStatus === 'completed'}>
                 <Send className="h-4 w-4" /> {form.formState.isSubmitting ? 'Saving...' : isOnline ? 'Submit Registration' : 'Save & Queue Upload'}
               </Button>
             </div>

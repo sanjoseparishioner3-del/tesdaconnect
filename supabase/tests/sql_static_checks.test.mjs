@@ -9,7 +9,6 @@ const migrationsDir = path.resolve(__dirname, '../migrations');
 
 test('SQL migrations enforce canonical enums, critical security triggers, and private buckets', async () => {
   const files = (await fs.readdir(migrationsDir)).filter((f) => f.endsWith('.sql')).sort();
-  assert.equal(files.length, 9);
 
   const combined = (
     await Promise.all(files.map((f) => fs.readFile(path.join(migrationsDir, f), 'utf8')))
@@ -37,14 +36,18 @@ test('SQL migrations enforce canonical enums, critical security triggers, and pr
     'trg_guard_competency_task_structure_lock',
     'trg_guard_uli_assignment',
     'trg_guard_announcement_roles',
+    'trg_defense_enrollment_transition',
+    'trg_defense_duplicate_learner',
+    'trg_defense_enrollment_activity',
   ]) {
     assert.ok(combined.includes(trigger), `Missing security trigger ${trigger}`);
   }
 
-  assert.ok(files.at(-1)?.includes('domain_refinement_and_mis0301'), 'Expected final domain refinement migration');
-  const latestSql = await fs.readFile(path.join(migrationsDir, files.at(-1)), 'utf8');
-  assert.ok(latestSql.includes('DROP TABLE IF EXISTS public.attendance_records'), 'Expected attendance removal migration');
-  assert.ok(latestSql.includes('DROP TABLE IF EXISTS public.training_certificates'), 'Expected certificates removal migration');
+  const domainRefinement = files.find((f) => f.includes('domain_refinement_and_mis0301'));
+  assert.ok(domainRefinement, 'Expected domain refinement migration');
+  const domainSql = await fs.readFile(path.join(migrationsDir, domainRefinement), 'utf8');
+  assert.ok(domainSql.includes('DROP TABLE IF EXISTS public.attendance_records'), 'Expected attendance removal migration');
+  assert.ok(domainSql.includes('DROP TABLE IF EXISTS public.training_certificates'), 'Expected certificates removal migration');
 
   for (const bucket of [
     'learner-documents',

@@ -21,6 +21,7 @@ interface AdminUserRow {
   role: string;
   account_status: 'active' | 'inactive' | 'pending_approval';
   last_login_at: string | null;
+  course_archived?: boolean;
 }
 
 interface AuditLogRow {
@@ -34,10 +35,10 @@ interface AuditLogRow {
 export function AdminUsersPage() {
   const profile = useAuthStore((s) => s.profile);
   const queryClient = useQueryClient();
-  const [statusFilter, setStatusFilter] = React.useState<'all' | 'pending_approval' | 'active' | 'inactive'>('all');
+  const [statusFilter, setStatusFilter] = React.useState<'all' | 'pending_approval' | 'active' | 'inactive' | 'archived'>('all');
 
   const usersQuery = useQuery<AdminUserRow[]>({
-    queryKey: ['admin-users'],
+    queryKey: ['admin-users', profile?.id],
     enabled: isSupabaseConfigured && Boolean(profile?.id),
     queryFn: async () => {
       const client = getSupabaseClient();
@@ -49,7 +50,13 @@ export function AdminUsersPage() {
         .limit(100)
         .returns<AdminUserRow[]>();
       if (error) throw new Error(error.message);
-      return data ?? [];
+      const users = data ?? [];
+      const learners = users.filter((u) => u.role === 'scholar' || u.role === 'applicant');
+      if (learners.length === 0) return users;
+      const archive = await client.rpc('get_archived_learner_accounts', { p_user_ids: learners.map((u) => u.id) });
+      if (archive.error) throw new Error(archive.error.message);
+      const archivedIds = new Set((archive.data as Array<{ user_id: string }> | null)?.map((r) => r.user_id));
+      return users.map((u) => ({ ...u, course_archived: archivedIds.has(u.id) }));
     },
   });
 
@@ -85,7 +92,8 @@ export function AdminUsersPage() {
 
   const allUsers = usersQuery.data ?? [];
   const pendingCount = allUsers.filter((u) => u.account_status === 'pending_approval').length;
-  const filteredUsers = allUsers.filter((u) => statusFilter === 'all' || u.account_status === statusFilter);
+  const displayStatus = (u: AdminUserRow) => u.account_status === 'active' && u.course_archived ? 'archived' : u.account_status;
+  const filteredUsers = allUsers.filter((u) => statusFilter === 'all' || displayStatus(u) === statusFilter);
   const usersPagination = usePagination({
     totalRecords: filteredUsers.length,
     initialPageSize: 10,
@@ -111,6 +119,12 @@ export function AdminUsersPage() {
           <Button type="button" size="sm" variant={statusFilter === 'pending_approval' ? 'secondary' : 'outline'} onClick={() => setStatusFilter('pending_approval')}>
             Account Requests ({pendingCount})
           </Button>
+          <Button type="button" size="sm" variant={statusFilter === 'active' ? 'secondary' : 'outline'} onClick={() => setStatusFilter('active')}>
+            Active
+          </Button>
+          <Button type="button" size="sm" variant={statusFilter === 'archived' ? 'secondary' : 'outline'} onClick={() => setStatusFilter('archived')}>
+            Course Archive
+          </Button>
           <Button type="button" size="sm" variant={statusFilter === 'inactive' ? 'secondary' : 'outline'} onClick={() => setStatusFilter('inactive')}>
             Inactive
           </Button>
@@ -125,6 +139,7 @@ export function AdminUsersPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {usersQuery.isError && <p role="alert" className="text-sm text-red-700">{usersQuery.error.message}</p>}
           {filteredUsers.length === 0 ? (
             <p className="text-sm text-slate-600">
               {isSupabaseConfigured
@@ -174,7 +189,7 @@ export function AdminUsersPage() {
                           </select>
                         </td>
                         <td className="py-2.5 pr-4">
-                          <Badge variant={u.account_status === 'active' ? 'success' : 'warning'}>{u.account_status}</Badge>
+                          <Badge variant={displayStatus(u) === 'active' ? 'success' : 'warning'} className="capitalize">{displayStatus(u).replaceAll('_', ' ')}</Badge>
                         </td>
                         <td className="py-2.5 pr-4 text-xs text-slate-500">{formatShortDateTime(u.last_login_at)}</td>
                         <td className="py-2.5">

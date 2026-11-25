@@ -382,99 +382,73 @@ Deno.serve(async (req: Request) => {
 
       const completeness = Math.max(0, Math.min(100, Number(p.record_completeness ?? 0)));
 
-      // Editing registration must retain the enrollment's review/confirmation state.
-      const { data: priorApplication, error: priorError } = await adminClient
-        .from('enrollment_applications').select('learner_user_id, application_status')
-        .eq('client_draft_id', mutation.entityId).maybeSingle();
-      if (priorError) throw new Error(priorError.message);
-      if (priorApplication && priorApplication.learner_user_id !== learnerUserId) {
-        return new Response(JSON.stringify({ status: 'failed', message: 'Registration belongs to another learner.' }), {
-          status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
-      const nextApplicationStatus = priorApplication &&
-        !['draft', 'returned'].includes(priorApplication.application_status)
-        ? priorApplication.application_status
-        : mutation.operation === 'submit' ? 'submitted' : 'draft';
-
       // Never allow setting ULI during trainee intake; ULI is encoded strictly post-confirmation by Admin/Registrar
-      const { error: profileError } = await adminClient.from('learner_profiles').upsert(
-        {
-          user_id: learnerUserId,
-          institution_id: institutionId,
-          entry_date: p.entry_date || null,
-          id_picture_url: p.id_picture_url || null,
-          last_name: String(p.last_name ?? 'Pending'),
-          first_name: String(p.first_name ?? 'Pending'),
-          middle_name: p.middle_name ?? null,
-          extension_name: p.extension_name ?? null,
-          address_line: p.address_line ?? null,
-          barangay: p.barangay ?? null,
-          district: p.district ?? null,
-          city_municipality: p.city_municipality ?? null,
-          province: p.province ?? null,
-          region: p.region ?? null,
-          email_or_facebook: p.email_or_facebook ?? null,
-          contact_number: p.contact_number ?? null,
-          nationality: p.nationality ?? null,
-          sex: p.sex ?? null,
-          civil_status: p.civil_status ?? null,
-          employment_status: p.employment_status ?? null,
-          employment_type: p.employment_type ?? null,
-          birthdate: p.birthdate || null,
-          birthplace_city: p.birthplace_city ?? null,
-          birthplace_province: p.birthplace_province ?? null,
-          birthplace_region: p.birthplace_region ?? null,
-          educational_attainment: p.educational_attainment ?? null,
-          guardian_name: p.guardian_name ?? null,
-          guardian_address: p.guardian_address ?? null,
-          classifications: Array.isArray(p.classifications) ? p.classifications : [],
-          classification_other: p.classification_other ?? null,
-          disability_types: Array.isArray(p.disability_types) ? p.disability_types : [],
-          disability_other: p.disability_other ?? null,
-          disability_cause: p.disability_cause ?? null,
-          course_id: courseId,
-          scholarship_package: p.scholarship_package ?? null,
-          privacy_consent: Boolean(p.privacy_consent),
-          applicant_signature_name: p.applicant_signature_name ?? null,
-          date_accomplished: p.date_accomplished || null,
-          noted_by_name: staffCanTargetOther ? (p.noted_by_name ?? null) : null,
-          date_received: staffCanTargetOther ? (p.date_received || null) : null,
-          submitted_at: mutation.operation === 'submit' ? new Date().toISOString() : null,
-        },
-        { onConflict: 'user_id' },
-      );
-
-      if (profileError) {
-        return new Response(JSON.stringify({ status: 'failed', message: profileError.message }), {
-          status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      }
+      const profileFields = {
+        user_id: learnerUserId,
+        institution_id: institutionId,
+        entry_date: p.entry_date || null,
+        id_picture_url: p.id_picture_url || null,
+        last_name: String(p.last_name ?? 'Pending'),
+        first_name: String(p.first_name ?? 'Pending'),
+        middle_name: p.middle_name ?? null,
+        extension_name: p.extension_name ?? null,
+        address_line: p.address_line ?? null,
+        barangay: p.barangay ?? null,
+        district: p.district ?? null,
+        city_municipality: p.city_municipality ?? null,
+        province: p.province ?? null,
+        region: p.region ?? null,
+        email_or_facebook: p.email_or_facebook ?? null,
+        contact_number: p.contact_number ?? null,
+        nationality: p.nationality ?? null,
+        sex: p.sex ?? null,
+        civil_status: p.civil_status ?? null,
+        employment_status: p.employment_status ?? null,
+        employment_type: p.employment_type ?? null,
+        birthdate: p.birthdate || null,
+        birthplace_city: p.birthplace_city ?? null,
+        birthplace_province: p.birthplace_province ?? null,
+        birthplace_region: p.birthplace_region ?? null,
+        educational_attainment: p.educational_attainment ?? null,
+        guardian_name: p.guardian_name ?? null,
+        guardian_address: p.guardian_address ?? null,
+        classifications: Array.isArray(p.classifications) ? p.classifications : [],
+        classification_other: p.classification_other ?? null,
+        disability_types: Array.isArray(p.disability_types) ? p.disability_types : [],
+        disability_other: p.disability_other ?? null,
+        disability_cause: p.disability_cause ?? null,
+        course_id: courseId,
+        scholarship_package: p.scholarship_package ?? null,
+        privacy_consent: Boolean(p.privacy_consent),
+        applicant_signature_name: p.applicant_signature_name ?? null,
+        date_accomplished: p.date_accomplished || null,
+        noted_by_name: staffCanTargetOther ? (p.noted_by_name ?? null) : null,
+        date_received: staffCanTargetOther ? (p.date_received || null) : null,
+        submitted_at: mutation.operation === 'submit' ? new Date().toISOString() : null,
+      };
 
       const referenceNo = `TC-${new Date().getUTCFullYear()}-${mutation.entityId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase()}`;
 
-      const { error: upsertErr, data: upserted } = await adminClient
-        .from('enrollment_applications')
-        .upsert(
-          {
-            client_draft_id: mutation.entityId,
-            reference_no: referenceNo,
-            learner_user_id: learnerUserId,
-            institution_id: institutionId,
-            course_id: courseId,
-            learner_name: fullName,
-            email: typeof p.email_or_facebook === 'string' && p.email_or_facebook.includes('@')
-              ? p.email_or_facebook
-              : (authData.user.email ?? null),
-            contact_number: typeof p.contact_number === 'string' ? p.contact_number : null,
-            application_status: nextApplicationStatus,
-            record_completeness: completeness,
-            submitted_at: mutation.operation === 'submit' ? new Date().toISOString() : null,
-          },
-          { onConflict: 'client_draft_id' },
-        )
-        .select()
-        .single();
+      const applicationFields = {
+        client_draft_id: mutation.entityId,
+        reference_no: referenceNo,
+        learner_user_id: learnerUserId,
+        institution_id: institutionId,
+        course_id: courseId,
+        learner_name: fullName,
+        email: typeof p.email_or_facebook === 'string' && p.email_or_facebook.includes('@')
+          ? p.email_or_facebook
+          : (authData.user.email ?? null),
+        contact_number: typeof p.contact_number === 'string' ? p.contact_number : null,
+        application_status: mutation.operation === 'submit' ? 'submitted' : 'draft',
+        record_completeness: completeness,
+        submitted_at: mutation.operation === 'submit' ? new Date().toISOString() : null,
+      };
+      const { error: upsertErr, data: upserted } = await adminClient.rpc('save_enrollment_registration', {
+        p_actor_id: authData.user.id,
+        p_profile: profileFields,
+        p_application: applicationFields,
+      });
 
       if (upsertErr) {
         return new Response(JSON.stringify({ status: 'failed', message: upsertErr.message }), {
@@ -483,16 +457,7 @@ Deno.serve(async (req: Request) => {
         });
       }
 
-      const { data: duplicates } = await callerClient.rpc('detect_duplicate_learner_candidates', {
-        p_institution_id: institutionId,
-        p_first_name: String(p.first_name ?? ''),
-        p_last_name: String(p.last_name ?? ''),
-        p_birthdate: p.birthdate || null,
-        p_email: authData.user.email ?? null,
-        p_exclude_user_id: learnerUserId,
-      });
-
-      resultPayload = { status: 'synced', record: upserted, duplicateWarnings: duplicates ?? [] };
+      resultPayload = { status: 'synced', record: upserted };
     } else if (mutation.entityType === 'announcement_draft') {
       const p = mutation.payload;
       const canPublish = ['system_administrator', 'institutional_administrator', 'registrar'].includes(profile.role);
