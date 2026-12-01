@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import { offlineDb } from '@/lib/db/dexie';
 import { isSupabaseConfigured } from '@/lib/env';
+import { useTableRealtime } from '@/lib/realtime/useTableRealtime';
 import { getSupabaseClient } from '@/lib/supabase';
 import { formatShortDateTime, sanitizeCsvCell } from '@/lib/utils';
 import { useAuthStore } from '@/stores/authStore';
@@ -40,6 +41,9 @@ export function AdminUsersPage() {
   const usersQuery = useQuery<AdminUserRow[]>({
     queryKey: ['admin-users', profile?.id],
     enabled: isSupabaseConfigured && Boolean(profile?.id),
+    // Live updates arrive through Realtime; this timer is the safety net if the connection drops.
+    refetchInterval: 20_000,
+    refetchOnWindowFocus: true,
     queryFn: async () => {
       const client = getSupabaseClient();
       if (!client) return [];
@@ -59,6 +63,19 @@ export function AdminUsersPage() {
       return users.map((u) => ({ ...u, course_archived: archivedIds.has(u.id) }));
     },
   });
+
+  // A new account (or a changed one) shows up here by itself, without refreshing the page.
+  useTableRealtime(
+    'profiles',
+    (change) => {
+      void queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+      if (change.eventType === 'INSERT' && change.new.id !== profile?.id) {
+        const name = typeof change.new.full_name === 'string' ? change.new.full_name : 'A new user';
+        toast.info(`New account: ${name}`);
+      }
+    },
+    Boolean(profile?.id) && (profile?.role === 'system_administrator' || profile?.role === 'institutional_administrator'),
+  );
 
   const updateUserMutation = useMutation({
     mutationFn: async (params: {
