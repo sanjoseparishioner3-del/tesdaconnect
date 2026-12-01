@@ -126,7 +126,7 @@ export function AdminUsersPage() {
         toast.info(`New account registered: ${who}`);
       }
     },
-    Boolean(profile?.id) && profile?.role === 'system_administrator',
+    Boolean(profile?.id) && (profile?.role === 'system_administrator' || profile?.role === 'institutional_administrator'),
   );
 
   // A new account (or a changed one) shows up here by itself, without refreshing the page.
