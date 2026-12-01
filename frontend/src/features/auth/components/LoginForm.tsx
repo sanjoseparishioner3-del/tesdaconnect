@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { AuthStatusMessage } from '@/features/auth/components/AuthStatusMessage';
+import { CreateAccountForm } from '@/features/auth/components/CreateAccountForm';
 import { PasswordInput } from '@/features/auth/components/PasswordInput';
 import { readPortal } from '@/features/auth/loginPortal';
 import type { LoginFormValues } from '@/features/auth/loginSchema';
@@ -63,6 +64,9 @@ export function LoginForm({
   const [searchParams, setSearchParams] = useSearchParams();
   const portal = readPortal(searchParams);
   const [recoveryMode, setRecoveryMode] = React.useState(false);
+  const [signupMode, setSignupMode] = React.useState(false);
+  // Accounts are created from the Scholar portal only. Staff accounts are made by an administrator.
+  const showSignup = signupMode && portal === 'scholar' && !mfaPrompt && !pendingWorkspaceProfile && !recoveryMode;
   const [recoveryEmail, setRecoveryEmail] = React.useState('');
   const [recoveryPending, setRecoveryPending] = React.useState(false);
   const [recoveryNotice, setRecoveryNotice] = React.useState<{
@@ -151,7 +155,9 @@ export function LoginForm({
     }
   }
 
-  const cardHeading = recoveryMode
+  const cardHeading = showSignup
+    ? 'Create your account'
+    : recoveryMode
     ? 'Reset Password'
     : mfaPrompt
       ? 'Multi-Factor Verification'
@@ -159,7 +165,9 @@ export function LoginForm({
         ? 'Select Authorized Workspace'
         : 'Welcome Back';
 
-  const cardSubheading = recoveryMode
+  const cardSubheading = showSignup
+    ? 'For applicants and students. Verify your email to start your TESDA registration.'
+    : recoveryMode
     ? 'Enter your institutional email address to receive a secure password reset link.'
     : mfaPrompt
       ? `Enter the 6-digit authenticator code for ${mfaPrompt.email} before continuing.`
@@ -324,6 +332,8 @@ export function LoginForm({
             Back to Sign In
           </button>
         </form>
+      ) : showSignup ? (
+        <CreateAccountForm isOnline={isOnline} onBack={() => setSignupMode(false)} />
       ) : !recoveryMode ? (
         <div className="space-y-4">
           <div role="tablist" aria-label="Choose your portal" className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
@@ -333,7 +343,10 @@ export function LoginForm({
                 type="button"
                 role="tab"
                 aria-selected={portal === key}
-                onClick={() => setSearchParams(key === 'staff' ? { portal: 'staff' } : {}, { replace: true })}
+                onClick={() => {
+                  if (key === 'staff') setSignupMode(false);
+                  setSearchParams(key === 'staff' ? { portal: 'staff' } : {}, { replace: true });
+                }}
                 className={
                   portal === key
                     ? 'min-h-10 rounded-lg bg-white px-3 text-xs font-bold text-[#047857] shadow-sm'
@@ -431,6 +444,19 @@ export function LoginForm({
                 </>
               )}
             </Button>
+
+            {portal === 'scholar' && (
+              <p className="text-center text-xs text-slate-600">
+                New here?{' '}
+                <button
+                  type="button"
+                  onClick={() => setSignupMode(true)}
+                  className="font-semibold text-[#047857] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+                >
+                  Create an account
+                </button>
+              </p>
+            )}
 
             {/* Secure Institutional Access & Offline Guidance */}
             <div className="rounded-xl border border-emerald-100 bg-emerald-50/50 p-3 text-xs text-slate-600">
