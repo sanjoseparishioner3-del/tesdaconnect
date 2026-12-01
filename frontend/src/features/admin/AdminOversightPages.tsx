@@ -1,9 +1,11 @@
 import React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, Download, ShieldAlert, UserCog } from 'lucide-react';
+import { Activity, Archive, ArchiveRestore, Download, ShieldAlert, Trash2, UserCog } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { AppDialog } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import { offlineDb } from '@/lib/db/dexie';
@@ -30,6 +32,8 @@ interface AdminUserRow {
   /** The account exists in Supabase but has no profile yet (the person has not verified their email). */
   waiting_for_profile?: boolean;
   source?: string | null;
+  archived_at?: string | null;
+  archive_reason?: string | null;
 }
 
 interface AccountDirectoryRow {
@@ -54,7 +58,11 @@ interface AuditLogRow {
 export function AdminUsersPage() {
   const profile = useAuthStore((s) => s.profile);
   const queryClient = useQueryClient();
-  const [statusFilter, setStatusFilter] = React.useState<'all' | 'pending_approval' | 'waiting' | 'active' | 'inactive' | 'archived'>('all');
+  const [statusFilter, setStatusFilter] = React.useState<'all' | 'pending_approval' | 'waiting' | 'active' | 'inactive' | 'archived' | 'account_archive'>('all');
+  const [deleteTarget, setDeleteTarget] = React.useState<AdminUserRow | null>(null);
+  const [archiveTarget, setArchiveTarget] = React.useState<AdminUserRow | null>(null);
+  const [archiveReason, setArchiveReason] = React.useState('');
+  const isSysAdmin = profile?.role === 'system_administrator';
 
   const usersQuery = useQuery<AdminUserRow[]>({
     queryKey: ['admin-users', profile?.id],
@@ -65,14 +73,23 @@ export function AdminUsersPage() {
     queryFn: async () => {
       const client = getSupabaseClient();
       if (!client) return [];
-      const { data, error } = await client
+      let result = await client
         .from('profiles')
-        .select('id, email, full_name, role, account_status, last_login_at, created_at')
+        .select('id, email, full_name, role, account_status, last_login_at, created_at, archived_at, archive_reason')
         .order('created_at', { ascending: false })
         .limit(200)
         .returns<AdminUserRow[]>();
-      if (error) throw new Error(error.message);
-      let users = data ?? [];
+      if (result.error) {
+        // The archive columns are added by a database update; fall back if it has not been applied yet.
+        result = await client
+          .from('profiles')
+          .select('id, email, full_name, role, account_status, last_login_at, created_at')
+          .order('created_at', { ascending: false })
+          .limit(200)
+          .returns<AdminUserRow[]>();
+      }
+      if (result.error) throw new Error(result.error.message);
+      let users = result.data ?? [];
 
       // Every account that exists in Supabase, including people who have not verified their email yet.
       // Only the System Administrator can read this list; for anyone else it is simply empty.
@@ -168,14 +185,54 @@ export function AdminUsersPage() {
     onError: (err: Error) => toast.error(err.message),
   });
 
-  const allUsers = usersQuery.data ?? [];
+  const archiveMutation = useMutation({
+    mutationFn: async (params: { user: AdminUserRow; archive: boolean; reason?: string }) => {
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Supabase client unavailable.');
+      const { error } = await client.rpc('admin_archive_account', {
+        p_user_id: params.user.id,
+        p_archive: params.archive,
+        p_reason: params.reason ?? null,
+      });
+      if (error) throw new Error(error.message);
+      return params.archive;
+    },
+    onSuccess: async (archived) => {
+      toast.success(archived ? 'Account archived. The person can no longer sign in.' : 'Account restored.');
+      setArchiveTarget(null);
+      setArchiveReason('');
+      await queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (user: AdminUserRow) => {
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Supabase client unavailable.');
+      const { error } = await client.rpc('admin_delete_account', { p_user_id: user.id });
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: async () => {
+      toast.success('Account deleted.');
+      setDeleteTarget(null);
+      await queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+    },
+    onError: (err: Error) => {
+      toast.error(err.message);
+      setDeleteTarget(null);
+    },
+  });
+
+  const allUsers = (usersQuery.data ?? []).filter((u) => !u.archived_at);
+  const archivedUsers = (usersQuery.data ?? []).filter((u) => Boolean(u.archived_at));
   const waitingCount = allUsers.filter((u) => u.waiting_for_profile && !u.email_verified).length;
   const pendingCount = allUsers.filter((u) => u.account_status === 'pending_approval' && !u.waiting_for_profile).length;
   const displayStatus = (u: AdminUserRow) =>
     u.waiting_for_profile
       ? u.email_verified ? 'verified, setting up' : 'waiting for email verification'
       : u.account_status === 'active' && u.course_archived ? 'archived' : u.account_status;
-  const filteredUsers = allUsers.filter((u) => statusFilter === 'all' || (statusFilter === 'waiting' ? Boolean(u.waiting_for_profile) : displayStatus(u) === statusFilter));
+  const filteredUsers = (statusFilter === 'account_archive' ? archivedUsers : allUsers).filter((u) => statusFilter === 'all' || statusFilter === 'account_archive' || (statusFilter === 'waiting' ? Boolean(u.waiting_for_profile) : displayStatus(u) === statusFilter));
   const usersPagination = usePagination({
     totalRecords: filteredUsers.length,
     initialPageSize: 10,
@@ -209,6 +266,9 @@ export function AdminUsersPage() {
           </Button>
           <Button type="button" size="sm" variant={statusFilter === 'archived' ? 'secondary' : 'outline'} onClick={() => setStatusFilter('archived')}>
             Course Archive
+          </Button>
+          <Button type="button" size="sm" variant={statusFilter === 'account_archive' ? 'secondary' : 'outline'} onClick={() => setStatusFilter('account_archive')}>
+            <Archive className="h-3.5 w-3.5" /> Archived ({archivedUsers.length})
           </Button>
           <Button type="button" size="sm" variant={statusFilter === 'inactive' ? 'secondary' : 'outline'} onClick={() => setStatusFilter('inactive')}>
             Inactive
@@ -288,11 +348,33 @@ export function AdminUsersPage() {
                         <td className="py-2.5 pr-4 text-xs text-slate-500">{u.created_at ? formatShortDateTime(u.created_at) : '-'}</td>
                         <td className="py-2.5 pr-4 text-xs text-slate-500">{formatShortDateTime(u.last_login_at)}</td>
                         <td className="py-2.5">
-                          {u.waiting_for_profile ? (
-                            <span className="text-xs text-slate-400">{u.email_verified ? 'Setting up the profile' : 'Waiting for the person to open the email'}</span>
+                          {u.archived_at ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              <span className="w-full text-[11px] text-slate-500">Archived {formatShortDateTime(u.archived_at)}{u.archive_reason ? `: ${u.archive_reason}` : ''}</span>
+                              {isSysAdmin && (
+                                <>
+                                  <Button type="button" size="sm" variant="secondary" disabled={archiveMutation.isPending} onClick={() => archiveMutation.mutate({ user: u, archive: false })}>
+                                    <ArchiveRestore className="h-3.5 w-3.5" /> Restore
+                                  </Button>
+                                  <Button type="button" size="sm" variant="ghost" className="text-red-700 hover:bg-red-50" onClick={() => setDeleteTarget(u)}>
+                                    <Trash2 className="h-3.5 w-3.5" /> Delete
+                                  </Button>
+                                </>
+                              )}
+                            </div>
+                          ) : u.waiting_for_profile ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs text-slate-400">{u.email_verified ? 'Setting up the profile' : 'Waiting for the person to open the email'}</span>
+                              {isSysAdmin && (
+                                <Button type="button" size="sm" variant="ghost" className="text-red-700 hover:bg-red-50" onClick={() => setDeleteTarget(u)}>
+                                  <Trash2 className="h-3.5 w-3.5" /> Delete
+                                </Button>
+                              )}
+                            </div>
                           ) : isSelf ? (
                             <span className="text-xs text-slate-400">Current Session (Protected)</span>
                           ) : (
+                            <div className="flex flex-wrap gap-1.5">
                             <Button
                               type="button"
                               size="sm"
@@ -307,6 +389,17 @@ export function AdminUsersPage() {
                             >
                               {u.account_status === 'active' ? 'Deactivate' : u.account_status === 'pending_approval' ? 'Approve' : 'Activate'}
                             </Button>
+                            {isSysAdmin && (
+                              <>
+                                <Button type="button" size="sm" variant="outline" onClick={() => { setArchiveTarget(u); setArchiveReason(''); }}>
+                                  <Archive className="h-3.5 w-3.5" /> Archive
+                                </Button>
+                                <Button type="button" size="sm" variant="ghost" className="text-red-700 hover:bg-red-50" onClick={() => setDeleteTarget(u)}>
+                                  <Trash2 className="h-3.5 w-3.5" /> Delete
+                                </Button>
+                              </>
+                            )}
+                            </div>
                           )}
                         </td>
                       </tr>
@@ -330,6 +423,45 @@ export function AdminUsersPage() {
         )}
         </CardContent>
       </Card>
+
+      <AppDialog
+        open={Boolean(archiveTarget)}
+        onOpenChange={(open) => !archiveMutation.isPending && !open && setArchiveTarget(null)}
+        title="Archive this account?"
+        description={archiveTarget ? `${archiveTarget.full_name} (${archiveTarget.email}) will not be able to sign in. All records are kept, and you can restore the account any time.` : undefined}
+        footer={
+          <>
+            <Button type="button" variant="outline" onClick={() => setArchiveTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="button" variant="secondary" disabled={archiveMutation.isPending} onClick={() => archiveTarget && archiveMutation.mutate({ user: archiveTarget, archive: true, reason: archiveReason })}>
+              {archiveMutation.isPending ? 'Archiving…' : 'Archive account'}
+            </Button>
+          </>
+        }
+      >
+        <label className="block space-y-1 text-sm font-medium text-slate-800">
+          Reason (optional)
+          <Input value={archiveReason} onChange={(e) => setArchiveReason(e.target.value)} placeholder="For example: finished the course" className="h-11 text-base sm:h-10 sm:text-sm" />
+        </label>
+      </AppDialog>
+
+      <AppDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => !deleteMutation.isPending && !open && setDeleteTarget(null)}
+        title="Delete this account for good?"
+        description={deleteTarget ? `${deleteTarget.full_name} (${deleteTarget.email}) will be removed permanently. This cannot be undone. Accounts with enrollment records cannot be deleted; archive those instead.` : undefined}
+        footer={
+          <>
+            <Button type="button" variant="outline" onClick={() => setDeleteTarget(null)}>
+              Keep it
+            </Button>
+            <Button type="button" variant="destructive" disabled={deleteMutation.isPending} onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget)}>
+              {deleteMutation.isPending ? 'Deleting…' : 'Delete account'}
+            </Button>
+          </>
+        }
+      />
     </div>
   );
 }
