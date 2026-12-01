@@ -1,6 +1,6 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, FileSpreadsheet, FileText } from 'lucide-react';
+import { AlertTriangle, FileSpreadsheet, FileText, Printer } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -15,6 +15,14 @@ import {
   type ReportMetadata,
   type TraineeSummaryRow,
 } from '@/lib/reports/exportReports';
+import { buildPrintableReportHtml, printReport } from '@/lib/reports/printReport';
+import {
+  describeFilters,
+  filterReportRows,
+  SCHOLAR_FILTER_LABEL,
+  uniqueCourses,
+  type ScholarFilter,
+} from '@/lib/reports/reportFilters';
 import { getSupabaseClient } from '@/lib/supabase';
 import { asText } from '@/lib/utils';
 import { useAuthStore } from '@/stores/authStore';
@@ -49,6 +57,8 @@ export function ReportsPage() {
   const [batchId, setBatchId] = React.useState('');
   const [completionFilter, setCompletionFilter] = React.useState<'all' | 'completed' | 'incomplete'>('all');
   const [exporting, setExporting] = React.useState<'excel' | 'pdf' | null>(null);
+  const [scholarFilter, setScholarFilter] = React.useState<ScholarFilter>('all');
+  const [courseFilter, setCourseFilter] = React.useState('');
 
   const batchReport = selectedReport === 'batch-completeness';
   const batchOptions = useQuery({
@@ -313,12 +323,17 @@ export function ReportsPage() {
     },
   });
 
-  const allRows = reportQuery.data ?? [];
+  const allRows = React.useMemo(() => reportQuery.data ?? [], [reportQuery.data]);
   const completedCount = allRows.filter((row) => row.completeness === 100).length;
   const averageScore = allRows.length ? Math.round(allRows.reduce((sum, row) => sum + row.completeness, 0) / allRows.length) : 0;
-  const reportRows = batchReport && completionFilter !== 'all'
+  // Scholar and course filters apply to the reports that list people.
+  const peopleReport = selectedReport === 'trainee-summary' || selectedReport === 'incomplete-records' || batchReport;
+  const completionRows = batchReport && completionFilter !== 'all'
     ? allRows.filter((row) => (row.completeness === 100) === (completionFilter === 'completed'))
     : allRows;
+  const courseChoices = React.useMemo(() => uniqueCourses(allRows), [allRows]);
+  const activeCourse = courseChoices.includes(courseFilter) ? courseFilter : '';
+  const reportRows = peopleReport ? filterReportRows(completionRows, { scholar: scholarFilter, course: activeCourse }) : completionRows;
   const reportsPagination = usePagination({
     totalRecords: reportRows.length,
     initialPageSize: 10,
@@ -346,6 +361,12 @@ export function ReportsPage() {
     } finally {
       setExporting(null);
     }
+  }
+
+  function handlePrint() {
+    const summary = describeFilters({ scholar: peopleReport ? scholarFilter : 'all', course: peopleReport ? activeCourse : '', institution: institutionFilter });
+    const opened = printReport(buildPrintableReportHtml(reportRows, metadata, summary));
+    if (!opened) toast.error('The print window was blocked. Allow pop-ups for this site and try again.');
   }
 
   async function handleExportPdf() {
@@ -444,6 +465,41 @@ export function ReportsPage() {
           </CardContent>
         </Card>
       )}
+      {peopleReport && (
+        <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-3">
+          <label className="space-y-1 text-xs font-semibold text-slate-600">
+            Who to include
+            <select
+              aria-label="Scholar status"
+              value={scholarFilter}
+              onChange={(e) => setScholarFilter(e.target.value as ScholarFilter)}
+              className="block h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900"
+            >
+              {(Object.keys(SCHOLAR_FILTER_LABEL) as ScholarFilter[]).map((key) => (
+                <option key={key} value={key}>
+                  {SCHOLAR_FILTER_LABEL[key]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-1 text-xs font-semibold text-slate-600">
+            Course
+            <select
+              aria-label="Course"
+              value={activeCourse}
+              onChange={(e) => setCourseFilter(e.target.value)}
+              className="block h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900"
+            >
+              <option value="">All courses</option>
+              {courseChoices.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
           <div>
@@ -452,7 +508,10 @@ export function ReportsPage() {
               Preview of authorized records matching selected institutional filters ({reportRows.length} rows loaded).
             </CardDescription>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" size="sm" disabled={reportRows.length === 0 || (batchReport && (!selectedBatch || !reportQuery.isSuccess || !isOnline))} onClick={handlePrint}>
+              <Printer className="h-4 w-4" /> Print
+            </Button>
             <Button type="button" variant="outline" size="sm" disabled={exporting !== null || (batchReport && (!selectedBatch || !reportQuery.isSuccess || !isOnline))} onClick={handleExportExcel}>
               <FileSpreadsheet className="h-4 w-4" />
               {exporting === 'excel' ? 'Generating Excel...' : 'Export Excel (.xlsx)'}
