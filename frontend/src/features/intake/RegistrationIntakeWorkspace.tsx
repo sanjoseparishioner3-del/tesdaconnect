@@ -30,6 +30,9 @@ import { isSupabaseConfigured } from '@/lib/env';
 import { downloadMis0301Pdf, type Mis0301RenderMode } from '@/lib/forms/generateMis0301Pdf';
 import {
   calculateAgeFromBirthdate,
+  civilStatusLabel,
+  latestBirthdate,
+  sanitizeContactNumber,
   calculateIntakeCompleteness,
   CIVIL_STATUS_OPTIONS,
   createEmptyMis0301Values,
@@ -966,11 +969,11 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
                     <Input id="first_name" {...form.register('first_name')} />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="middle_name">Middle Name</Label>
+                    <Label htmlFor="middle_name">Middle Name (optional)</Label>
                     <Input id="middle_name" {...form.register('middle_name')} />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="extension_name">Extension Name (Jr., Sr., III)</Label>
+                    <Label htmlFor="extension_name">Extension Name (optional, such as Jr., Sr., III)</Label>
                     <Input id="extension_name" {...form.register('extension_name')} />
                   </div>
 
@@ -1005,7 +1008,20 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="contact_number">Contact No.</Label>
-                    <Input id="contact_number" placeholder="09XX-XXX-XXXX" {...form.register('contact_number')} />
+                    <Input
+                      id="contact_number"
+                      type="tel"
+                      inputMode="numeric"
+                      autoComplete="tel-national"
+                      maxLength={11}
+                      placeholder="09171234567"
+                      {...form.register('contact_number', {
+                        onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+                          e.target.value = sanitizeContactNumber(e.target.value);
+                        },
+                      })}
+                    />
+                    <p className="text-xs text-slate-500">11 digits, numbers only.</p>
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="nationality">Nationality</Label>
@@ -1039,7 +1055,7 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
                     >
                       {CIVIL_STATUS_OPTIONS.map((opt) => (
                         <option key={opt} value={opt}>
-                          {opt}
+                          {civilStatusLabel(opt, watchedValues.sex)}
                         </option>
                       ))}
                     </select>
@@ -1074,10 +1090,10 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="birthdate">3.4 Birthdate</Label>
-                    <Input id="birthdate" type="date" {...form.register('birthdate')} />
+                    <Input id="birthdate" type="date" max={latestBirthdate()} {...form.register('birthdate')} />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="computed_age">Computed Age</Label>
+                    <Label htmlFor="computed_age">Age (calculated from birthdate)</Label>
                     <Input id="computed_age" readOnly value={agePreview || 'Auto-computed'} className="bg-slate-100" />
                   </div>
                   <div className="space-y-1.5">
@@ -1259,9 +1275,17 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
                     <Label htmlFor="scholarship_package">8. Scholarship Package (TWSP, PESFA, STEP, others)</Label>
                     <Input
                       id="scholarship_package"
-                      placeholder="e.g., STEP, TWSP, PESFA, or Walk-in"
+                      readOnly={!isStaff}
+                      aria-readonly={!isStaff}
+                      className={!isStaff ? 'bg-slate-100' : undefined}
+                      placeholder={isStaff ? 'e.g., STEP, TWSP, PESFA, or Walk-in' : 'Set by the Registrar'}
                       {...form.register('scholarship_package')}
                     />
+                    {!isStaff && (
+                      <p className="text-xs text-slate-500">
+                        The Registrar sets and approves your scholarship package. You do not need to fill this in. If it does not match your scholarship, your registration is returned with a short message.
+                      </p>
+                    )}
                   </div>
 
                   <div className="space-y-1.5">
@@ -1332,9 +1356,11 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
               <Button type="button" variant="outline" size="sm" onClick={() => void handleSaveDraftLocally()}>
                 <Save className="h-4 w-4" /> Save Draft
               </Button>
+              {step === 4 && (
               <Button type="submit" variant="secondary" size="sm" disabled={form.formState.isSubmitting || cancelling || applicationStatus === 'completed'}>
                 <Send className="h-4 w-4" /> {form.formState.isSubmitting ? 'Saving...' : isOnline ? (editingCompleted ? 'Update Course Record' : 'Submit Registration') : 'Save & Queue Upload'}
               </Button>
+              )}
             </div>
           </div>
         </form>

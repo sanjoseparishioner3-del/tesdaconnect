@@ -101,6 +101,29 @@ export const DISABILITY_CAUSES = [
   'Injury',
 ] as const;
 
+/** The stored value stays "Widow/er" (the official form). The label follows the learner's sex. */
+export function civilStatusLabel(option: string, sex?: string | null): string {
+  if (option !== 'Widow/er') return option;
+  if (sex === 'Female') return 'Widow';
+  if (sex === 'Male') return 'Widower';
+  return option;
+}
+
+/** Contact numbers are digits only, at most 11. */
+export function sanitizeContactNumber(value: string): string {
+  return value.replace(/\D/g, '').slice(0, 11);
+}
+
+function pad(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/** The latest birthdate allowed: yesterday. Today and future dates are not accepted. */
+export function latestBirthdate(now: Date = new Date()): string {
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 export function calculateAgeFromBirthdate(birthdate?: string | null): string {
   if (!birthdate) return '';
   const parsed = new Date(birthdate);
@@ -132,7 +155,7 @@ export const mis0301Schema = z.object({
   province: z.string().min(2, 'Province is required.'),
   region: z.string().min(2, 'Region is required.'),
   email_or_facebook: z.string().optional().default(''),
-  contact_number: z.string().min(7, 'Valid contact number is required.'),
+  contact_number: z.string().regex(/^\d{11}$/, 'Contact number must be exactly 11 digits, numbers only (for example 09171234567).'),
   nationality: z.string().min(2, 'Nationality is required.'),
 
   // Section 3: Personal Information
@@ -140,7 +163,12 @@ export const mis0301Schema = z.object({
   civil_status: z.string().min(2, 'Civil status is required.'),
   employment_status: z.string().min(2, 'Employment status is required.'),
   employment_type: z.string().optional().default('None'),
-  birthdate: z.string().min(1, 'Birthdate is required.'),
+  birthdate: z
+    .string()
+    .min(1, 'Birthdate is required.')
+    .refine((value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && value <= latestBirthdate(), {
+      message: 'Birthdate must be a past date. Today and future dates are not allowed.',
+    }),
   birthplace_city: z.string().optional().default(''),
   birthplace_province: z.string().optional().default(''),
   birthplace_region: z.string().optional().default(''),

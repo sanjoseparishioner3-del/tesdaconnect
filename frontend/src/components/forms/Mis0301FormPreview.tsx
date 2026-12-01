@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { downloadMis0301Pdf, type Mis0301RenderMode } from '@/lib/forms/generateMis0301Pdf';
 import {
   calculateAgeFromBirthdate,
+  civilStatusLabel,
   CIVIL_STATUS_OPTIONS,
   DISABILITY_CAUSES,
   DISABILITY_TYPES,
@@ -232,7 +233,7 @@ export function Mis0301FormPreview({ values, mode, onModeChange, onClose }: Mis0
             <p className="mb-1.5 font-bold">3.2. Civil Status</p>
             <div className="flex flex-col gap-1">
               {CIVIL_STATUS_OPTIONS.map((opt) => (
-                <CheckboxCell key={opt} label={opt} checked={filled && values.civil_status === opt} />
+                <CheckboxCell key={opt} label={civilStatusLabel(opt, values.sex)} checked={filled && values.civil_status === opt} />
               ))}
             </div>
           </div>

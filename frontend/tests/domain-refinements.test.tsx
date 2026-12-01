@@ -161,7 +161,7 @@ describe('TESDA Connect 11 Domain & Offline Refinements', () => {
     useAuthStore.getState().setProfile(makeTestProfile('focal_person'));
     const { rerender } = renderWithQuery(<TrainingSchedulesPage />);
     expect(screen.getByText(/Read-only Schedules View/i)).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /Schedules & Announcements Calendar/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Schedules Calendar/i })).toBeInTheDocument();
 
     useAuthStore.getState().setProfile(makeTestProfile('system_administrator'));
     rerender(

@@ -35,9 +35,9 @@ describe('Unified Auth Role-Based Routing & URL Bypass Protection', () => {
   it('routes every authenticated role to its authoritative default workspace', () => {
     expect(resolveRoleDefaultRoute('system_administrator')).toBe('/dashboard');
     expect(resolveRoleDefaultRoute('institutional_administrator')).toBe('/dashboard');
-    expect(resolveRoleDefaultRoute('registrar')).toBe('/enrollments');
-    expect(resolveRoleDefaultRoute('focal_person')).toBe('/competency');
-    expect(resolveRoleDefaultRoute('trainer')).toBe('/schedules');
+    expect(resolveRoleDefaultRoute('registrar')).toBe('/dashboard');
+    expect(resolveRoleDefaultRoute('focal_person')).toBe('/dashboard');
+    expect(resolveRoleDefaultRoute('trainer')).toBe('/dashboard');
     expect(resolveRoleDefaultRoute('scholar')).toBe('/learner');
     expect(resolveRoleDefaultRoute('applicant')).toBe('/learner');
   });
@@ -70,7 +70,7 @@ describe('Unified Auth Role-Based Routing & URL Bypass Protection', () => {
     expect(resolveAuthorizedPostLoginRoute(scholar, '/learner?tab=documents')).toBe('/learner?tab=documents');
 
     const registrar = buildProfile('registrar');
-    expect(resolveAuthorizedPostLoginRoute(registrar, '/admin/users')).toBe('/enrollments');
+    expect(resolveAuthorizedPostLoginRoute(registrar, '/admin/users')).toBe('/dashboard');
     expect(resolveAuthorizedPostLoginRoute(registrar, '/trainees')).toBe('/trainees');
   });
 

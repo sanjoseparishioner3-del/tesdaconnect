@@ -47,6 +47,18 @@ interface LiveAnnouncementRow {
 
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
+function todayIso(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+/** A scheduled session or deadline needs a date, and no date may be in the past. */
+function scheduleDateProblem(type: string, date: string): string | null {
+  if (!date) return type === 'general' ? null : 'Choose the schedule date.';
+  if (date < todayIso()) return 'The schedule date cannot be in the past.';
+  return null;
+}
+
 export function AnnouncementsPage() {
   const profile = useAuthStore((s) => s.profile);
   const institutionId = useAuthStore((s) => s.activeInstitutionId);
@@ -148,6 +160,11 @@ export function AnnouncementsPage() {
     if (!canPublish || !userId) return;
     if (title.trim().length < 3 || body.trim().length < 5) {
       toast.error('Provide a headline and announcement body.');
+      return;
+    }
+    const dateProblem = scheduleDateProblem(announcementType, eventDate);
+    if (dateProblem) {
+      toast.error(dateProblem);
       return;
     }
     if (batchId && !selectedBatch) {
@@ -415,13 +432,18 @@ export function AnnouncementsPage() {
                   </select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="ann_event_date">Calendar Date (Optional)</Label>
+                  <Label htmlFor="ann_event_date">
+                    {announcementType === 'general' ? 'Schedule Date (optional)' : 'Schedule Date (required)'}
+                  </Label>
                   <Input
                     id="ann_event_date"
                     type="date"
+                    min={todayIso()}
+                    required={announcementType !== 'general'}
                     value={eventDate}
                     onChange={(e) => setEventDate(e.target.value)}
                   />
+                  <p className="text-xs text-slate-500">Past dates are not allowed.</p>
                 </div>
               </div>
 

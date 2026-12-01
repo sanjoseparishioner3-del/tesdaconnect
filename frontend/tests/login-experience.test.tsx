@@ -138,18 +138,18 @@ describe('Unified TCTESDAConnect Login Experience & Role-Based Security', () => 
     vi.restoreAllMocks();
   });
 
-  it('renders unified Email & Password gateway without Staff/Scholar tabs or fake OAuth', async () => {
+  it('renders the email and password sign-in with a clear Scholar / Student and Staff portal choice and no fake OAuth', async () => {
     const user = userEvent.setup();
     renderLoginRoutes();
 
     expect(screen.getByRole('heading', { name: /Training Operations Management System/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Welcome Back/i })).toBeInTheDocument();
-    expect(screen.getByText(/Unified Institutional Gateway/i)).toBeInTheDocument();
+    expect(screen.getByTestId('portal-description')).toHaveTextContent(/Scholar and student sign-in/i);
 
-    // Staff Login & Scholar Login tabs must be completely removed
-    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
-    expect(screen.queryByText(/Staff Login/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Scholar Login/i)).not.toBeInTheDocument();
+    // Two clearly labelled portals: Scholar / Student (default) and Staff
+    expect(screen.getByRole('tab', { name: /Scholar \/ Student/i })).toHaveAttribute('aria-selected', 'true');
+    await user.click(screen.getByRole('tab', { name: /^Staff$/i }));
+    expect(screen.getByTestId('portal-description')).toHaveTextContent(/Staff sign-in/i);
     expect(screen.queryByRole('button', { name: /Sign in with Google/i })).not.toBeInTheDocument();
 
     // Support drawers & navigation links
@@ -180,17 +180,17 @@ describe('Unified TCTESDAConnect Login Experience & Role-Based Security', () => 
     {
       role: 'registrar',
       email: 'records.mif@tesda.ph',
-      expectedText: 'Registrar Enrollments Workspace',
+      expectedText: 'Admin Dashboard Workspace',
     },
     {
       role: 'focal_person',
       email: 'focal.mif@tesda.ph',
-      expectedText: 'Focal Person Competency Workspace',
+      expectedText: 'Admin Dashboard Workspace',
     },
     {
       role: 'trainer',
       email: 'trainer.bst@tesda.ph',
-      expectedText: 'Trainer Schedules Workspace',
+      expectedText: 'Admin Dashboard Workspace',
     },
     {
       role: 'scholar',
@@ -391,7 +391,7 @@ describe('Unified TCTESDAConnect Login Experience & Role-Based Security', () => 
     await waitFor(
       () => {
         expect(useAuthStore.getState().activeInstitutionId).toBe('inst-bst');
-        expect(screen.getByText('Registrar Enrollments Workspace')).toBeInTheDocument();
+        expect(screen.getByText('Admin Dashboard Workspace')).toBeInTheDocument();
       },
       { timeout: 6000 },
     );
@@ -620,7 +620,7 @@ describe('Unified TCTESDAConnect Login Experience & Role-Based Security', () => 
       await waitFor(
         () => {
           expect(useAuthStore.getState().profile?.id).toBe('user-focal-1');
-          expect(screen.getByText('Focal Person Competency Workspace')).toBeInTheDocument();
+          expect(screen.getByText('Admin Dashboard Workspace')).toBeInTheDocument();
         },
         { timeout: 6000 },
       );

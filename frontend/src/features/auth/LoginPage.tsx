@@ -2,10 +2,11 @@ import React from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import gsap from 'gsap';
 import { useForm } from 'react-hook-form';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { LoginBrandingPanel } from '@/features/auth/components/LoginBrandingPanel';
 import { LoginForm, type MfaChallengePrompt } from '@/features/auth/components/LoginForm';
+import { readPortal } from '@/features/auth/loginPortal';
 import { isNetworkOrServerOutage } from '@/features/auth/authErrors';
 import { loginFormSchema, type LoginFormValues } from '@/features/auth/loginSchema';
 import { fetchAuthenticatedProfile, refreshOfflineCachesForUser } from '@/lib/authProfile';
@@ -23,6 +24,7 @@ import {
 } from '@/lib/offline/offlineAuth';
 import { offlineTtlHoursForRole } from '@/lib/offline/offlinePolicy';
 import { resolveAuthorizedPostLoginRoute } from '@/lib/rbac';
+import { ROLE_LABELS } from '@/types/auth';
 import { getSupabaseClient } from '@/lib/supabase';
 import { refreshReactiveQueueCounts } from '@/lib/sync/connectivityMonitor';
 import { triggerForegroundSync } from '@/lib/sync/supabaseTransport';
@@ -54,6 +56,8 @@ export function LoginPage() {
   const setOfflineOptIn = useAuthStore((s) => s.setOfflineOptIn);
 
   const routeState = (location.state as LoginRouteState | null) ?? null;
+  const [portalParams] = useSearchParams();
+  const portalChoice = readPortal(portalParams);
 
   const [authError, setAuthError] = React.useState<string | null>(null);
   const [mfaChallenge, setMfaChallenge] = React.useState<{
@@ -238,6 +242,12 @@ export function LoginPage() {
     }
 
     toast.success(`Signed in as ${userProfile.fullName}`);
+    const learnerAccount = userProfile.role === 'scholar' || userProfile.role === 'applicant';
+    if (portalChoice === 'staff' && learnerAccount) {
+      toast.info('This is a scholar account, so the Scholar portal is opening.');
+    } else if (portalChoice === 'scholar' && !learnerAccount) {
+      toast.info(`This is a ${ROLE_LABELS[userProfile.role]} account, so your staff workspace is opening.`);
+    }
     void navigate(resolveAuthorizedPostLoginRoute(userProfile, routeState?.from));
   }
 

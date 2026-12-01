@@ -516,7 +516,7 @@ export function LearnerPortalPage() {
               { key: 'intake', Icon: FileText, full: 'Registration Inputs & MIS 03-01', short: 'MIS 03-01' },
               { key: 'requirements', Icon: Upload, full: 'Important Documents (8)', short: 'Documents' },
               { key: 'progress', Icon: ClipboardCheck, full: 'Progress & Achievement Charts', short: 'Progress' },
-              { key: 'schedules', Icon: CalendarDays, full: 'Schedules & Announcements', short: 'Schedules' },
+              { key: 'schedules', Icon: CalendarDays, full: 'Schedules', short: 'Schedules' },
             ] as const
           ).map(({ key, Icon, full, short }) => (
             <Button

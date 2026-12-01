@@ -64,13 +64,22 @@ const ROLE_GUIDE_SECTIONS: Array<{
     summary: 'Confirmed TESDA student accessing Digital System Account ID, MIS 03-01 records, 8 documents, Progress & Achievement Charts, and Calendar offline/online.',
     responsibilities: [
       'Access your woven-lanyard Digital System Account ID Card (for TCTESDAConnect system account use only) and view your post-confirmation TESDA Main ULI.',
-      'Track your Progress & Achievement Chart tasks, view/download your 8 important documents offline or online, and view Schedules & Announcements Calendar.',
+      'Track your Progress & Achievement Chart tasks, view/download your 8 important documents offline or online, and view your Schedules Calendar.',
     ],
   },
 ];
 
+/** Each person sees the guide for their own role only. The System Administrator sees every role. */
+function guideSectionsFor(role: AppRole | undefined | null) {
+  if (!role) return [];
+  if (role === 'system_administrator') return ROLE_GUIDE_SECTIONS;
+  return ROLE_GUIDE_SECTIONS.filter((section) => section.role === role);
+}
+
 export function UserGuidePage() {
   const profile = useAuthStore((s) => s.profile);
+  const visibleSections = guideSectionsFor(profile?.role);
+  const isLearner = profile?.role === 'scholar' || profile?.role === 'applicant';
 
   return (
     <div className="space-y-6">
@@ -96,6 +105,7 @@ export function UserGuidePage() {
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
+        {!isLearner && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
@@ -110,6 +120,7 @@ export function UserGuidePage() {
             <p><strong>4. Progress &amp; Achievement Charts:</strong> Focal Person manages unit tasks and scoring; Scholars track tasks and carry their woven-lanyard Digital System Account ID.</p>
           </CardContent>
         </Card>
+        )}
 
         <Card className="border-amber-200 bg-amber-50/40">
           <CardHeader>
@@ -127,7 +138,7 @@ export function UserGuidePage() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        {ROLE_GUIDE_SECTIONS.map((sec) => {
+        {visibleSections.map((sec) => {
           const isCurrent = profile?.role === sec.role;
           return (
             <Card key={sec.role} className={isCurrent ? 'border-teal-600 ring-2 ring-teal-500/20' : undefined}>

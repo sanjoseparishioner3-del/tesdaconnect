@@ -245,7 +245,7 @@ export function TrainingSchedulesPage() {
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900">
             <CalendarDays className="h-6 w-6 text-teal-700" />
-            {canManageBatches ? 'Scheduling & Batch Management (Admin)' : 'Schedules & Announcements Calendar'}
+            {canManageBatches ? 'Scheduling & Batch Management (Admin)' : 'Schedules Calendar'}
           </h1>
           <p className="text-sm text-slate-500">
             {canManageBatches

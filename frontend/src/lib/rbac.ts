@@ -103,7 +103,7 @@ export const FLAT_SIDEBAR_ITEMS: NavItemConfig[] = [
     offlineCapable: true,
   },
   {
-    label: 'Schedules & Announcements',
+    label: 'Schedules',
     to: '/schedules',
     section: 'operations',
     roles: [
@@ -198,7 +198,7 @@ export const FLAT_SIDEBAR_ITEMS: NavItemConfig[] = [
     icon: 'UserCog',
   },
   {
-    label: 'Security & Audit Logs',
+    label: 'Activity Log',
     to: '/admin/audit',
     section: 'administration',
     roles: ['system_administrator', 'institutional_administrator'],
@@ -238,15 +238,13 @@ export const ROUTE_ALLOWED_ROLES: Record<string, readonly AppRole[]> = {
 
 export function resolveRoleDefaultRoute(role: AppRole): string {
   switch (role) {
+    // Every staff account opens on its Dashboard first.
     case 'system_administrator':
     case 'institutional_administrator':
-      return '/dashboard';
     case 'registrar':
-      return '/enrollments';
     case 'focal_person':
-      return '/competency';
     case 'trainer':
-      return '/schedules';
+      return '/dashboard';
     case 'tesda_viewer':
       return '/tesda-overview';
     case 'scholar':

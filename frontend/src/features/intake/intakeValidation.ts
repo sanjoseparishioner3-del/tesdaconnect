@@ -1,5 +1,8 @@
 export {
   calculateAgeFromBirthdate,
+  civilStatusLabel,
+  latestBirthdate,
+  sanitizeContactNumber,
   calculateIntakeCompleteness,
   CIVIL_STATUS_OPTIONS,
   CLASSIFICATIONS_OPTIONS,

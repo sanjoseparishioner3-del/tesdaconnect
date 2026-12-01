@@ -70,7 +70,7 @@ describe('Converted UI & Flat Non-Collapsible Navigation', () => {
     }
 
     // Scholar-only or sysadmin-only items are hidden from Registrar nav
-    expect(screen.queryByRole('link', { name: /Security & Audit Logs/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Activity Log/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /My Learning Portal/i })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /User Guide & Role Handbook/i })).toBeInTheDocument();
 
@@ -110,7 +110,7 @@ describe('Converted UI & Flat Non-Collapsible Navigation', () => {
     expect(screen.queryByRole('link', { name: /Attendance/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Certificate/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Enrollment Review/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /Security & Audit Logs/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Activity Log/i })).not.toBeInTheDocument();
   });
 
   it('purges offline user IndexedDB caches safely on clearDeviceData', async () => {
