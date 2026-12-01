@@ -57,5 +57,12 @@ export function friendlySignupError(message: string): string {
   if (text.includes('failed to fetch') || text.includes('network')) {
     return 'No internet connection. Connect and try again.';
   }
-  return 'We could not create the account. Please try again in a moment.';
+  if (text.includes('sending') && text.includes('email') || text.includes('smtp')) {
+    return 'The verification email could not be sent, so the account was not created. The email settings (SMTP) need to be fixed by the administrator.';
+  }
+  if (text.includes('database error')) {
+    return 'The system could not save the new account. Please tell the administrator.';
+  }
+  // Keep the original message so the administrator can see what went wrong.
+  return `We could not create the account. Please try again in a moment. (${message.trim().slice(0, 140)})`;
 }

@@ -44,7 +44,9 @@ describe('create account rules', () => {
     expect(friendlySignupError('User already registered')).toMatch(/already has an account/);
     expect(friendlySignupError('email rate limit exceeded')).toMatch(/Too many attempts/);
     expect(friendlySignupError('Failed to fetch')).toMatch(/No internet/);
-    expect(friendlySignupError('something strange')).toMatch(/could not create/i);
+    expect(friendlySignupError('something strange')).toMatch(/could not create.*something strange/i);
+    expect(friendlySignupError('Error sending confirmation email')).toMatch(/SMTP/);
+    expect(friendlySignupError('Database error saving new user')).toMatch(/administrator/);
   });
 });
 
