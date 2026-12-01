@@ -22,6 +22,7 @@ import { refreshReactiveQueueCounts, verifyServerReachability } from '@/lib/sync
 import { triggerForegroundSync } from '@/lib/sync/supabaseTransport';
 import { DeviceStatusCard } from '@/components/sync/DeviceStatusCard';
 import { QueuedUploadsCard } from '@/components/sync/QueuedUploadsCard';
+import { ScholarSyncView } from '@/features/sync/ScholarSyncView';
 import { resolveConflictManually, sanitizeLegacySyncOutbox } from '@/lib/sync/syncEngine';
 import { formatShortDateTime } from '@/lib/utils';
 import { useAuthStore } from '@/stores/authStore';
@@ -196,6 +197,29 @@ export function OfflineSyncPage() {
     initialPageSize: 10,
   });
   const pagedHistory = history.slice(historyPagination.startIndex, historyPagination.endIndex);
+
+  // Scholars and applicants get a simple, plain-English view. Staff keep the detailed one below.
+  if (profile?.role === 'scholar' || profile?.role === 'applicant') {
+    return (
+      <ScholarSyncView
+        userId={userId}
+        isOnline={isOnline}
+        serverReachable={serverReachable}
+        syncStatus={syncStatus}
+        lastSyncedAt={lastSyncedAt}
+        storageWarning={storageWarning}
+        outboxItems={outboxItems}
+        queuedDocs={queuedDocs}
+        openConflicts={openConflicts}
+        history={history}
+        onSyncNow={() => void handleSyncNow(true)}
+        onDiscard={(id) => void handleDiscardFailed(id)}
+        onResolve={(conflict, decision) => void handleResolve(conflict, decision)}
+        onPurge={() => void handlePurgeDeviceCache()}
+        onReauth={() => void navigate('/login')}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6">
