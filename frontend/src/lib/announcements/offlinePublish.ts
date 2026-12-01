@@ -3,6 +3,7 @@ import { enqueueMutation } from '@/lib/sync/syncEngine';
 
 export interface OfflineAnnouncementPayload {
   institution_id: string | null;
+  training_batch_id?: string | null;
   title: string;
   body: string;
   audience: string;

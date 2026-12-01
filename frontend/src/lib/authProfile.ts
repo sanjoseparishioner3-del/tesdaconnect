@@ -369,9 +369,9 @@ export async function refreshOfflineCachesForUser(
     const { data: appRows, error: dirErr } = await client
       .from('enrollment_applications')
       .select(
-        'id, reference_no, learner_user_id, institution_id, course_id, learner_name, email, application_status, record_completeness, scholar_id, forwarding_id, archived_at, courses(name, code), institutions(name, code)',
+        'id, reference_no, learner_user_id, institution_id, course_id, learner_name, email, application_status, record_completeness, scholar_id, forwarding_id, archived_at, completed_at, registration_snapshot, courses(name, code), institutions(name, code)',
       )
-      .is('archived_at', null)
+      .eq('application_status', 'confirmed')
       .order('created_at', { ascending: false })
       .limit(100);
 
@@ -389,6 +389,8 @@ export async function refreshOfflineCachesForUser(
         scholar_id: string | null;
         forwarding_id: string | null;
         archived_at: string | null;
+        completed_at: string | null;
+        registration_snapshot: Record<string, unknown> | null;
         courses: { name: string; code: string } | Array<{ name: string; code: string }> | null;
         institutions: { name: string; code: string } | Array<{ name: string; code: string }> | null;
       }>;
@@ -409,7 +411,10 @@ export async function refreshOfflineCachesForUser(
       const directoryRecords: CachedTraineeDirectoryRecord[] = apps.map((a) => {
         const course = Array.isArray(a.courses) ? a.courses[0] : a.courses;
         const inst = Array.isArray(a.institutions) ? a.institutions[0] : a.institutions;
-        const lpRecord = lpMap.get(a.learner_user_id) ?? null;
+        const liveProfile = lpMap.get(a.learner_user_id) ?? null;
+        const lpRecord = a.archived_at && a.registration_snapshot
+          ? { ...liveProfile, ...a.registration_snapshot, uli_number: liveProfile?.uli_number ?? null }
+          : liveProfile;
         const pkg = typeof lpRecord?.scholarship_package === 'string' ? lpRecord.scholarship_package : null;
         return {
           id: `${userId}:${a.id}`,
@@ -431,6 +436,7 @@ export async function refreshOfflineCachesForUser(
           scholarId: a.scholar_id,
           forwardingId: a.forwarding_id,
           archivedAt: a.archived_at,
+          completedAt: a.completed_at,
           learnerProfileJson: lpRecord,
           updatedAt: syncedAt,
         };

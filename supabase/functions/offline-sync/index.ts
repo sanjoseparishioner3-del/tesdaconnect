@@ -492,6 +492,7 @@ Deno.serve(async (req: Request) => {
             client_draft_id: mutation.entityId,
             author_user_id: userId,
             institution_id: p.institution_id ?? null,
+            training_batch_id: p.training_batch_id ?? null,
             title: String(p.title ?? 'Untitled Draft'),
             body: String(p.body ?? ''),
             audience: profile.role === 'registrar' ? (filteredTargets.includes('scholar') ? 'scholar' : 'focal_person') : (p.audience ?? 'all'),

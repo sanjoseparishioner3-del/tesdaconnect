@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import { offlineDb } from '@/lib/db/dexie';
+import { getDocumentLabel } from '@/lib/documents/requiredDocuments';
 import { isSupabaseConfigured } from '@/lib/env';
 import {
   exportTraineeReportExcel,
@@ -21,6 +22,7 @@ import { useConnectivityStore } from '@/stores/connectivityStore';
 
 const REPORT_TYPES = [
   { id: 'trainee-summary', title: 'Trainee Summary Report', desc: 'Authorized trainee profile statuses, course assignments, and scholar IDs.' },
+  { id: 'batch-completeness', title: 'Batch Completeness', desc: 'Checklist scores, completed trainees, and missing requirements by batch.' },
   { id: 'batch-summary', title: 'Training Batch Summary Report', desc: 'Capacity, enrolled headcount, venue, and schedule status across BST & MIF.' },
   { id: 'incomplete-records', title: 'Incomplete Record Report', desc: 'Applications below 100% completeness awaiting missing MIS 03-01 inputs.' },
   { id: 'missing-documents', title: 'Missing / Rejected Document Report', desc: 'Pending or rejected learner uploads requiring registrar follow-up.' },
@@ -30,18 +32,65 @@ const REPORT_TYPES = [
 
 type ReportId = (typeof REPORT_TYPES)[number]['id'];
 
+interface BatchReadinessRow {
+  reference_no: string;
+  scholar_id: string | null;
+  learner_name: string;
+  course_name: string;
+  score: number;
+  requirements: Array<{ key: string; status: string; missing_fields?: string[] }>;
+}
+
 export function ReportsPage() {
   const profile = useAuthStore((s) => s.profile);
   const { isOnline, lastSyncedAt } = useConnectivityStore();
   const [selectedReport, setSelectedReport] = React.useState<ReportId>('trainee-summary');
   const [institutionFilter, setInstitutionFilter] = React.useState<'ALL' | 'BST' | 'MIF'>('ALL');
+  const [batchId, setBatchId] = React.useState('');
+  const [completionFilter, setCompletionFilter] = React.useState<'all' | 'completed' | 'incomplete'>('all');
   const [exporting, setExporting] = React.useState<'excel' | 'pdf' | null>(null);
 
+  const batchReport = selectedReport === 'batch-completeness';
+  const batchOptions = useQuery({
+    queryKey: ['report-batch-options', profile?.id],
+    enabled: batchReport && isOnline && Boolean(profile?.id),
+    queryFn: async () => {
+      const client = getSupabaseClient();
+      if (!client) return [];
+      const { data, error } = await client.from('training_batches')
+        .select('id, code, name, institutions(code)')
+        .order('created_at', { ascending: false })
+        .returns<Array<{ id: string; code: string; name: string; institutions: { code: string } | null }>>();
+      if (error) throw new Error(error.message);
+      return data ?? [];
+    },
+  });
+  const availableBatches = (batchOptions.data ?? []).filter((batch) =>
+    institutionFilter === 'ALL' || batch.institutions?.code === institutionFilter);
+  const selectedBatch = batchReport ? availableBatches.find((batch) => batch.id === batchId) : undefined;
   const reportQuery = useQuery<TraineeSummaryRow[]>({
-    queryKey: ['report-dataset', selectedReport, institutionFilter, isOnline, profile?.id],
+    queryKey: ['report-dataset', selectedReport, institutionFilter, isOnline, profile?.id, selectedBatch?.id],
     enabled: Boolean(profile?.id),
     queryFn: async () => {
       const client = getSupabaseClient();
+      if (batchReport) {
+        if (!client || !isOnline || !selectedBatch) return [];
+        const result = await client.rpc('get_batch_completeness', { p_batch_id: selectedBatch.id });
+        if (result.error) throw new Error(result.error.message);
+        return ((result.data ?? []) as BatchReadinessRow[]).map((row) => ({
+          referenceNo: row.reference_no,
+          scholarId: row.scholar_id ?? 'Unassigned',
+          uliNumber: '',
+          fullName: row.learner_name,
+          courseName: row.course_name,
+          institutionCode: selectedBatch.institutions?.code ?? '',
+          status: row.score === 100 ? 'Completed' : 'Incomplete',
+          completeness: row.score,
+          missingRequirements: row.requirements.filter((item) => item.status !== 'Complete')
+            .map((item) => `${getDocumentLabel(item.key)} · ${item.status}${item.missing_fields?.length ? ` (${item.missing_fields.join(', ')})` : ''}`)
+            .join(' | ') || 'All required items complete',
+        }));
+      }
       if (!client || !isSupabaseConfigured || !isOnline) {
         if (!profile?.id) return [];
 
@@ -264,7 +313,12 @@ export function ReportsPage() {
     },
   });
 
-  const reportRows = reportQuery.data ?? [];
+  const allRows = reportQuery.data ?? [];
+  const completedCount = allRows.filter((row) => row.completeness === 100).length;
+  const averageScore = allRows.length ? Math.round(allRows.reduce((sum, row) => sum + row.completeness, 0) / allRows.length) : 0;
+  const reportRows = batchReport && completionFilter !== 'all'
+    ? allRows.filter((row) => (row.completeness === 100) === (completionFilter === 'completed'))
+    : allRows;
   const reportsPagination = usePagination({
     totalRecords: reportRows.length,
     initialPageSize: 10,
@@ -273,13 +327,15 @@ export function ReportsPage() {
 
   const metadata: ReportMetadata = React.useMemo(
     () => ({
-      reportTitle: REPORT_TYPES.find((r) => r.id === selectedReport)?.title ?? 'Operations Report',
+      reportTitle: selectedBatch
+        ? `Batch Completeness · ${selectedBatch.code} · ${completedCount}/${allRows.length} completed · ${averageScore}% average`
+        : REPORT_TYPES.find((r) => r.id === selectedReport)?.title ?? 'Operations Report',
       institutionLabel: profile?.institutions?.[0]?.name ?? 'Scoped Institution',
       generatedBy: profile?.fullName ?? 'Authorized Staff',
       isOfflineSnapshot: !isOnline,
       lastSyncedAt,
     }),
-    [selectedReport, profile, isOnline, lastSyncedAt],
+    [selectedReport, selectedBatch, completedCount, allRows.length, averageScore, profile, isOnline, lastSyncedAt],
   );
 
   async function handleExportExcel() {
@@ -355,6 +411,39 @@ export function ReportsPage() {
         ))}
       </div>
 
+      {batchReport && (
+        <Card>
+          <CardContent className="space-y-3 p-4">
+            <div className="flex flex-wrap gap-2">
+              <select aria-label="Training batch" value={selectedBatch?.id ?? ''} onChange={(e) => setBatchId(e.target.value)}
+                className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm">
+                <option value="">Select a training batch</option>
+                {availableBatches.map((batch) => <option key={batch.id} value={batch.id}>{batch.code} · {batch.name}</option>)}
+              </select>
+              <select aria-label="Checklist status" value={completionFilter}
+                onChange={(e) => setCompletionFilter(e.target.value as 'all' | 'completed' | 'incomplete')}
+                className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm">
+                <option value="all">All trainees</option>
+                <option value="completed">Completed</option>
+                <option value="incomplete">Incomplete</option>
+              </select>
+            </div>
+            {!isOnline && <p className="text-sm text-slate-600">Connect to load the current batch checklist.</p>}
+            {batchOptions.isError && <p role="alert" className="text-sm text-red-700">{batchOptions.error.message}</p>}
+            {selectedBatch && reportQuery.isSuccess && (
+              <div className="flex flex-wrap gap-2">
+                <Badge variant="info">{averageScore}% average checklist score</Badge>
+                <Badge variant="success">{completedCount} completed</Badge>
+                <Badge variant="warning">{allRows.length - completedCount} incomplete</Badge>
+                <Badge variant="outline">{allRows.length} trainees</Badge>
+              </div>
+            )}
+            {selectedBatch && <p className="text-xs text-slate-600">
+              Average completeness is the sum of trainee checklist scores divided by the batch roster count. A trainee is Completed at 100%.
+            </p>}
+          </CardContent>
+        </Card>
+      )}
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
           <div>
@@ -364,18 +453,20 @@ export function ReportsPage() {
             </CardDescription>
           </div>
           <div className="flex gap-2">
-            <Button type="button" variant="outline" size="sm" disabled={exporting !== null} onClick={handleExportExcel}>
+            <Button type="button" variant="outline" size="sm" disabled={exporting !== null || (batchReport && (!selectedBatch || !reportQuery.isSuccess || !isOnline))} onClick={handleExportExcel}>
               <FileSpreadsheet className="h-4 w-4" />
               {exporting === 'excel' ? 'Generating Excel...' : 'Export Excel (.xlsx)'}
             </Button>
-            <Button type="button" variant="secondary" size="sm" disabled={exporting !== null} onClick={handleExportPdf}>
+            <Button type="button" variant="secondary" size="sm" disabled={exporting !== null || (batchReport && (!selectedBatch || !reportQuery.isSuccess || !isOnline))} onClick={handleExportPdf}>
               <FileText className="h-4 w-4" />
               {exporting === 'pdf' ? 'Generating PDF...' : 'Export PDF (.pdf)'}
             </Button>
           </div>
         </CardHeader>
         <CardContent>
-          {reportQuery.isFetching ? (
+          {reportQuery.isError ? (
+            <p role="alert" className="text-sm text-red-700">{reportQuery.error.message}</p>
+          ) : reportQuery.isFetching ? (
             <p className="text-sm text-slate-500">Loading authorized dataset from Supabase PostgreSQL...</p>
           ) : reportRows.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">

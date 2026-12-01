@@ -72,3 +72,37 @@ Copy `frontend/.env.example` to `frontend/.env.local` for local development or i
 4. Upload private files into matching private Supabase Storage buckets (`learner-documents`, `operational-documents`, `course-materials`, `announcement-attachments`, `forwarding-summaries`).
 5. **Reconciliation Gate:** Confirm matching record counts, `scholar_id` uniqueness, `uli_number` uniqueness, and `certificate_number` integrity before switching DNS/traffic to Cloudflare Pages.
 6. **Rollback:** Keep the legacy Laravel database snapshot untouched for 14–30 days; switch DNS / Cloudflare route back to Laravel immediately if critical issues arise.
+
+### Enrollment and batch updates
+
+Apply `20261125170706_defense_enrollment_workflow.sql` before
+`20261125174724_trainee_directory_batch_engagement.sql` on a database with the preceding schema.
+Deploy the updated `offline-sync` Edge Function before publishing the frontend.
+Keep existing enrollment records and migration history when updating a configured production project.
+
+### Browser push notifications
+
+- Generate a VAPID key pair using `npx web-push@3.6.7 generate-vapid-keys`.
+  Set the public key as `VITE_WEB_PUSH_PUBLIC_KEY` in the frontend build.
+- Set `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`, `WEB_PUSH_SUBJECT` (a support contact URI such as `mailto:support@example.com`),
+  and a random `PUSH_DISPATCH_SECRET` in Supabase Edge Function secrets. Keep the private key and dispatch secret server-side.
+- Deploy `web-push-dispatch` with the function configuration checked into `supabase/config.toml`.
+- Enable the Supabase Cron and pg_net extensions. Store the project URL as `tesda_project_url` and the same dispatch secret as
+  `tesda_push_dispatch_secret` in Supabase Vault. Schedule this SQL once in the project SQL Editor.
+
+```sql
+select cron.schedule('tesda-web-push', '* * * * *', $job$
+  select net.http_post(
+    url := (select decrypted_secret from vault.decrypted_secrets where name = 'tesda_project_url') || '/functions/v1/web-push-dispatch',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-tesda-push-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'tesda_push_dispatch_secret')
+    ),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 40000
+  );
+$job$);
+```
+
+After deploying, sign in on a supported HTTPS browser and enable push using the bell.
+Publish a test batch announcement and check delivery on a subscribed learner's device in the assigned batch.

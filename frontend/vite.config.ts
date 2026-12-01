@@ -53,6 +53,7 @@ export default defineConfig({
         ],
       },
       workbox: {
+        importScripts: ['push-notifications.js'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html}'],
         // Landing-only 3D (three.js) and staff-only Excel export are large and not needed by

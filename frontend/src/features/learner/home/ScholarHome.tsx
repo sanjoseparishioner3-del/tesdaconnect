@@ -47,7 +47,7 @@ const STATUS: Record<string, { label: string; className: string }> = {
   draft: { label: 'Draft', className: 'bg-slate-100 text-slate-700' },
   submitted: { label: 'Submitted', className: 'bg-sky-50 text-sky-800' },
   returned: { label: 'Needs changes', className: 'bg-amber-50 text-amber-800' },
-  verified: { label: 'Verified', className: 'bg-teal-50 text-teal-800' },
+  verified: { label: 'Completed', className: 'bg-teal-50 text-teal-800' },
   confirmed: { label: 'Enrolled', className: 'bg-emerald-50 text-emerald-800' },
 };
 

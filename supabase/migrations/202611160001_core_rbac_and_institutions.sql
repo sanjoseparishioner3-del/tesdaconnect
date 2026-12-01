@@ -3,83 +3,53 @@
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
--- Canonical Enums (reconciling legacy contradictions such as ongoing vs in_training)
-CREATE TYPE public.app_role AS ENUM (
-  'system_administrator',
-  'institutional_administrator',
-  'registrar',
-  'focal_person',
-  'trainer',
-  'applicant',
-  'scholar'
-);
+-- Reuse an existing enum only when its values and sort order match this schema.
+DO $$
+DECLARE
+  enum_name text;
+  expected_labels text[];
+  existing_kind "char";
+  existing_labels text[];
+  quoted_labels text;
+BEGIN
+  FOR enum_name, expected_labels IN
+    SELECT * FROM (VALUES
+      ('app_role', ARRAY['system_administrator', 'institutional_administrator', 'registrar', 'focal_person', 'trainer', 'applicant', 'scholar']),
+      ('account_status', ARRAY['active', 'inactive', 'pending_approval']),
+      ('application_status', ARRAY['draft', 'submitted', 'returned', 'verified', 'confirmed', 'archived']),
+      ('document_status', ARRAY['pending', 'approved', 'rejected']),
+      ('batch_status', ARRAY['upcoming', 'in_training', 'completed', 'cancelled']),
+      ('competency_status', ARRAY['not_assessed', 'competent', 'not_yet_competent']),
+      ('unit_review_status', ARRAY['pending_review', 'verified', 'returned']),
+      ('report_submission_status', ARRAY['draft', 'reviewed', 'finalized', 'submitted']),
+      ('attendance_status', ARRAY['present', 'absent', 'late']),
+      ('certificate_status', ARRAY['not_completed', 'eligible', 'issued', 'revoked']),
+      ('announcement_audience', ARRAY['all', 'scholar', 'focal_person', 'staff'])
+    ) AS definitions(name, labels)
+  LOOP
+    SELECT t.typtype, ARRAY(
+      SELECT e.enumlabel::text
+      FROM pg_catalog.pg_enum AS e
+      WHERE e.enumtypid = t.oid
+      ORDER BY e.enumsortorder
+    )
+    INTO existing_kind, existing_labels
+    FROM pg_catalog.pg_type AS t
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = t.typnamespace
+    WHERE n.nspname = 'public' AND t.typname = enum_name;
 
-CREATE TYPE public.account_status AS ENUM (
-  'active',
-  'inactive',
-  'pending_approval'
-);
-
-CREATE TYPE public.application_status AS ENUM (
-  'draft',
-  'submitted',
-  'returned',
-  'verified',
-  'confirmed',
-  'archived'
-);
-
-CREATE TYPE public.document_status AS ENUM (
-  'pending',
-  'approved',
-  'rejected'
-);
-
-CREATE TYPE public.batch_status AS ENUM (
-  'upcoming',
-  'in_training',
-  'completed',
-  'cancelled'
-);
-
-CREATE TYPE public.competency_status AS ENUM (
-  'not_assessed',
-  'competent',
-  'not_yet_competent'
-);
-
-CREATE TYPE public.unit_review_status AS ENUM (
-  'pending_review',
-  'verified',
-  'returned'
-);
-
-CREATE TYPE public.report_submission_status AS ENUM (
-  'draft',
-  'reviewed',
-  'finalized',
-  'submitted'
-);
-
-CREATE TYPE public.attendance_status AS ENUM (
-  'present',
-  'absent',
-  'late'
-);
-
-CREATE TYPE public.certificate_status AS ENUM (
-  'not_completed',
-  'eligible',
-  'issued',
-  'revoked'
-);
-
-CREATE TYPE public.announcement_audience AS ENUM (
-  'all',
-  'scholar',
-  'focal_person',
-  'staff'
-);
+    IF NOT FOUND THEN
+      SELECT string_agg(quote_literal(label), ', ' ORDER BY position)
+      INTO quoted_labels
+      FROM unnest(expected_labels) WITH ORDINALITY AS labels(label, position);
+      EXECUTE format('CREATE TYPE public.%I AS ENUM (%s)', enum_name, quoted_labels);
+    ELSIF existing_kind <> 'e' OR existing_labels IS DISTINCT FROM expected_labels THEN
+      RAISE EXCEPTION 'Existing public.% is incompatible: expected enum labels %, found type kind % with labels %.',
+        enum_name, expected_labels, existing_kind, existing_labels;
+    END IF;
+  END LOOP;
+END;
+$$;
 
 -- Shared trigger helper for optimistic locking version & updated_at
 CREATE OR REPLACE FUNCTION public.touch_version_and_updated_at()

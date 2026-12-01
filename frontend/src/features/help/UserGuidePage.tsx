@@ -13,7 +13,7 @@ const ROLE_GUIDE_SECTIONS: Array<{
     role: 'system_administrator',
     summary: 'Cross-campus oversight across BST and MIF, scheduling control, trainee record/document management, announcements, and security auditing.',
     responsibilities: [
-      'Manage Training Schedules & Batches (Admin-exclusive creation/updates), publish announcements to Scholars/Students, Registrar, and Focal Person, and review Trainee Records & all 8 Documentary Requirements.',
+      'Manage Training Schedules & Batches (campus-scoped), publish announcements to Scholars/Students, Registrar, and Focal Person, and review Trainee Records & all 8 Documentary Requirements.',
       'Encode TESDA Main ULI numbers for trainees ONLY AFTER enrollment status is confirmed.',
       'Monitor Progress & Achievement Charts read-only (managed strictly by the Focal Person) and assign user roles/account statuses.',
     ],
@@ -32,7 +32,7 @@ const ROLE_GUIDE_SECTIONS: Array<{
     responsibilities: [
       'Process MIS 03-01 (ver. 2021) Registration Intakes (with filled and blank printable/PDF generation), review all 8 required student documents, and return incomplete filings with clear remarks.',
       'Verify 100% completeness, check potential duplicate profiles manually, confirm Scholar IDs, and encode TESDA Main ULI strictly after enrollment confirmation.',
-      'Publish announcements targeted ONLY to Focal Persons and Scholars/Students, and view Admin-managed schedules.',
+      'Publish announcements targeted ONLY to Focal Persons and Scholars/Students, and manage batch creation and view campus schedules.',
     ],
   },
   {
@@ -104,9 +104,9 @@ export function UserGuidePage() {
             <CardDescription>Preserved sequence from Registration Intake through Progress &amp; Achievement tracking</CardDescription>
           </CardHeader>
           <CardContent className="space-y-2 text-sm text-slate-600">
-            <p><strong>1. Registration Intake &amp; Inputs:</strong> Student or Registrar completes MIS 03-01 (ver. 2021) inputs (printable/downloadable filled or blank) and 8 documentary requirements.</p>
-            <p><strong>2. Verification &amp; ULI Lock:</strong> Registrar/Admin verifies 100% completeness, confirms Scholar ID, and encodes TESDA Main ULI strictly after confirmation.</p>
-            <p><strong>3. Scheduling &amp; Announcements:</strong> Admins manage schedules and campus announcements (Registrars announce to Focal Person &amp; Scholars/Students only); students view them in the Calendar.</p>
+            <p><strong>1. Registration Intake &amp; Inputs:</strong> Student or Registrar completes MIS 03-01 (ver. 2021) inputs (printable/downloadable filled or blank) and submits the applicable documentary requirements. Files can be up to 10 MB each.</p>
+            <p><strong>2. Verification &amp; ULI Lock:</strong> Registrar or Admin opens the application, verifies each required document, and marks the requirements Completed at 100%. After confirming enrollment, staff can encode the ULI in Trainee Records.</p>
+            <p><strong>3. Scheduling &amp; Announcements:</strong> Admins and Registrars can publish announcements to an assigned batch. Learners receive batch notices and can enable browser push from the bell.</p>
             <p><strong>4. Progress &amp; Achievement Charts:</strong> Focal Person manages unit tasks and scoring; Scholars track tasks and carry their woven-lanyard Digital System Account ID.</p>
           </CardContent>
         </Card>

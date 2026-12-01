@@ -29,6 +29,8 @@ import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { PushNotificationsButton } from '@/components/pwa/PushNotificationsButton';
+import { turnOffDevicePush } from '@/lib/pwaPushNotifications';
 import { InstallAppButton } from '@/components/pwa/PwaInstallBanner';
 import { SyncStatusIndicator } from '@/components/sync/SyncStatusIndicator';
 import { FLAT_SIDEBAR_ITEMS, type NavItemConfig, type NavSection } from '@/lib/rbac';
@@ -130,6 +132,7 @@ export function AppLayoutFixed() {
 
   async function handleSignOut() {
     try {
+      await turnOffDevicePush().catch(() => undefined);
       const client = getSupabaseClient();
       if (client && isOnline) {
         await client.auth.signOut();
@@ -390,6 +393,7 @@ export function AppLayoutFixed() {
 
             <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
               <InstallAppButton className="hidden md:inline-flex" />
+              {profile?.id && <PushNotificationsButton userId={profile.id} isOnline={isOnline} />}
               {/* One status indicator: Offline / Syncing / Pending / Action required / Up to date. */}
               <SyncStatusIndicator />
               <Button

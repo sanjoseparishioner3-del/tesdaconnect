@@ -242,20 +242,21 @@ export { InstitutionsAdminPage } from './InstitutionsAdminPage';
 export function SecurityAuditLogsPage() {
   const profile = useAuthStore((s) => s.profile);
   const { isOnline, pendingCount, conflictCount, lastSyncedAt } = useConnectivityStore();
-  const [tab, setTab] = React.useState<'audit' | 'health'>('audit');
+  const [tab, setTab] = React.useState<'audit' | 'activity' | 'health'>('audit');
 
   const logsQuery = useQuery<AuditLogRow[]>({
-    queryKey: ['security-audit-logs'],
-    enabled: isSupabaseConfigured && Boolean(profile?.id) && tab === 'audit',
+    queryKey: ['security-audit-logs', profile?.id, tab],
+    enabled: isSupabaseConfigured && Boolean(profile?.id) && tab !== 'health',
     queryFn: async () => {
       const client = getSupabaseClient();
       if (!client) return [];
-      const { data, error } = await client
-        .from('security_audit_logs')
+      const query = client.from('security_audit_logs')
         .select('id, event, description, created_at, actor_user_id')
         .order('created_at', { ascending: false })
-        .limit(100)
-        .returns<AuditLogRow[]>();
+        .limit(500);
+      if (tab === 'activity') query.like('event', 'activity.%');
+      else query.not('event', 'like', 'activity.%');
+      const { data, error } = await query.returns<AuditLogRow[]>();
       if (error) throw new Error(error.message);
       return data ?? [];
     },
@@ -294,7 +295,7 @@ export function SecurityAuditLogsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `security-audit-logs-${Date.now()}.csv`;
+    a.download = `${tab === 'activity' ? 'activity-logs' : 'security-audit-logs'}-${Date.now()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     toast.success(`Exported ${rows.length} immutable audit log row(s).`);
@@ -316,26 +317,33 @@ export function SecurityAuditLogsPage() {
           <Button type="button" size="sm" variant={tab === 'audit' ? 'secondary' : 'outline'} onClick={() => setTab('audit')}>
             Audit Logs
           </Button>
+          <Button type="button" size="sm" variant={tab === 'activity' ? 'secondary' : 'outline'} onClick={() => setTab('activity')}>
+            Activity Logs
+          </Button>
           <Button type="button" size="sm" variant={tab === 'health' ? 'secondary' : 'outline'} onClick={() => setTab('health')}>
             <Activity className="h-3.5 w-3.5" /> System &amp; Sync Health
           </Button>
-          {tab === 'audit' && (
+          {tab !== 'health' && (
             <Button type="button" size="sm" variant="outline" onClick={handleExportAuditCsv}>
-              <Download className="h-4 w-4" /> Export Audit CSV
+              <Download className="h-4 w-4" /> Export Logs CSV
             </Button>
           )}
         </div>
       </div>
 
-      {tab === 'audit' && (
+      {tab !== 'health' && (
         <Card>
           <CardHeader>
-            <CardTitle>Append-Only Audit Enforcement</CardTitle>
-            <CardDescription>PostgreSQL trigger blocks UPDATE and DELETE statements on <code className="rounded bg-slate-100 px-1">security_audit_logs</code>.</CardDescription>
+            <CardTitle>{tab === 'activity' ? 'Activity Logs' : 'Audit Logs'}</CardTitle>
+            <CardDescription>{tab === 'activity'
+              ? 'Changes to accounts, enrollment, documents, batches, and other system records.'
+              : 'Security events and enrollment decisions.'}</CardDescription>
           </CardHeader>
           <CardContent className="text-sm text-slate-600">
-            {logs.length === 0 ? (
-              <p>CSV/Excel audit exports use formula-injection neutralization across every logged metadata cell.</p>
+            {logsQuery.isError ? (
+              <p role="alert" className="text-red-700">{logsQuery.error.message}</p>
+            ) : logs.length === 0 ? (
+              <p>{logsQuery.isFetching ? 'Loading logs…' : 'No entries found.'}</p>
             ) : (
               <>
                 <div className="space-y-2">
@@ -346,6 +354,7 @@ export function SecurityAuditLogsPage() {
                         <span className="text-slate-400">{formatShortDateTime(log.created_at)}</span>
                       </div>
                       <p className="mt-1 text-slate-600">{log.description}</p>
+                      <p className="mt-1 break-all text-slate-500">Actor {log.actor_user_id ?? 'System'}</p>
                     </div>
                   ))}
                 </div>

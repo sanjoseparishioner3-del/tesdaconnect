@@ -320,6 +320,7 @@ export interface CachedTraineeDirectoryRecord {
   scholarId: string | null;
   forwardingId: string | null;
   archivedAt: string | null;
+  completedAt?: string | null;
   learnerProfileJson: Record<string, unknown> | null;
   updatedAt: string;
 }

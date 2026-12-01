@@ -6,7 +6,6 @@ import {
   ClipboardCheck,
   Download,
   Eye,
-  Lock,
   Search,
   Send,
   Users,
@@ -169,7 +168,7 @@ export function EnrollmentReviewPage() {
     },
     onSuccess: async ({ action, row }) => {
       if (action === 'verify') {
-        toast.success('Application verified. You can now confirm enrollment.');
+        toast.success('Requirements completed. You can now confirm enrollment.');
         setSelected((current) => current && { ...current, ...row });
       } else {
         toast.success(action === 'return' ? 'Application unsubmitted. The learner can see your reason.'
@@ -185,7 +184,7 @@ export function EnrollmentReviewPage() {
       } else {
         setBatchPrompt(null);
         toast.error(parsed.kind === 'all_full'
-          ? 'All batches for this course are full. The verified application stays in the queue until a slot opens.'
+          ? 'All batches for this course are full. The completed application stays in the queue until a slot opens.'
           : parsed.text);
       }
       void refresh();
@@ -216,7 +215,7 @@ export function EnrollmentReviewPage() {
       <Card>
         <CardHeader>
           <CardTitle>Applications for Review ({rows.length})</CardTitle>
-          <CardDescription>Open the student details to check requirements before verification and enrollment confirmation.</CardDescription>
+          <CardDescription>Open the student details to check requirements before marking the requirements completed and confirming enrollment.</CardDescription>
         </CardHeader>
         <CardContent>
           {queue.isError && <p role="alert" className="text-sm text-red-700">{queue.error.message}</p>}
@@ -250,7 +249,7 @@ export function EnrollmentReviewPage() {
                               <p key={r.key} className="mt-1 text-xs text-slate-600">{getDocumentLabel(r.key)} · {r.status}</p>
                             ))}
                           </td>
-                          <td className="py-2.5 pr-4 capitalize">{row.application_status.replaceAll('_', ' ')}</td>
+                          <td className="py-2.5 pr-4 capitalize">{row.application_status === 'verified' ? 'Completed' : row.application_status.replaceAll('_', ' ')}</td>
                           <td className="py-2.5">
                             <Button size="sm" variant="outline" disabled={!isOnline} onClick={() => setSelected(row)}>
                               <Eye className="h-3.5 w-3.5" /> View Details
@@ -318,7 +317,7 @@ export function EnrollmentReviewPage() {
                     {canReturn && (
                       <>
                         <Button size="sm" disabled={busy || !complete} onClick={() => reviewAction.mutate('verify')}>
-                          Verify Requirements
+                          Mark Requirements Completed
                         </Button>
                         <Button size="sm" variant="outline" disabled={busy} onClick={() => setReturning(true)}>Return / Unsubmit</Button>
                       </>
@@ -342,6 +341,7 @@ export function EnrollmentReviewPage() {
 
 interface TraineeRecordRow extends FullTraineeRecordRow {
   completed_at?: string | null;
+  registration_snapshot?: Record<string, unknown> | null;
   learner_profiles?: {
     uli_number: string | null;
     first_name: string;
@@ -380,6 +380,7 @@ export function TraineeRecordsPage() {
   const [showArchived, setShowArchived] = React.useState(false);
   const [completingRow, setCompletingRow] = React.useState<TraineeRecordRow | null>(null);
   const [completionReason, setCompletionReason] = React.useState('');
+  const [learnerId, setLearnerId] = React.useState<string | null>(null);
   const [selectedRecord, setSelectedRecord] = React.useState<TraineeRecordRow | null>(null);
   const [editingRow, setEditingRow] = React.useState<TraineeRecordRow | null>(null);
   const [uliInput, setUliInput] = React.useState('');
@@ -392,7 +393,7 @@ export function TraineeRecordsPage() {
     profile?.role === 'system_administrator';
 
   const recordsQuery = useQuery<TraineeRecordRow[]>({
-    queryKey: ['trainee-records', showArchived, isOnline, profile?.id],
+    queryKey: ['trainee-records', isOnline, profile?.id],
     enabled: Boolean(profile?.id),
     queryFn: async () => {
       const client = getSupabaseClient();
@@ -403,7 +404,7 @@ export function TraineeRecordsPage() {
           .equals(profile.id)
           .toArray();
         return cached
-          .filter((row) => traineeStatuses.includes(row.applicationStatus) && (showArchived || !row.archivedAt))
+          .filter((row) => traineeStatuses.includes(row.applicationStatus))
           .map((row) => ({
             id: row.applicationId,
             reference_no: row.referenceNo,
@@ -418,44 +419,43 @@ export function TraineeRecordsPage() {
             scholar_id: row.scholarId,
             forwarding_id: row.forwardingId,
             archived_at: row.archivedAt,
+            completed_at: row.completedAt ?? null,
             courses: { name: row.courseName, code: row.courseCode },
             institutions: { name: row.institutionName, code: row.institutionCode },
             learner_profiles: (row.learnerProfileJson as TraineeRecordRow['learner_profiles']) ?? null,
           }));
       }
 
-      let query = client
-        .from('enrollment_applications')
-        .select(
-          'id, reference_no, learner_user_id, institution_id, course_id, learner_name, email, application_status, record_completeness, scholar_id, forwarding_id, archived_at, completed_at, courses(name, code), institutions(name, code)',
-        )
-        .order('created_at', { ascending: false })
-        .limit(100);
-
-      query = query.in('application_status', traineeStatuses);
-      if (!showArchived) {
-        query = query.is('archived_at', null);
+      const apps: TraineeRecordRow[] = [];
+      for (let offset = 0; ; offset += 200) {
+        const result = await client.from('enrollment_applications')
+          .select('id, reference_no, learner_user_id, institution_id, course_id, learner_name, email, application_status, record_completeness, scholar_id, forwarding_id, archived_at, completed_at, registration_snapshot, courses(name, code), institutions(name, code)')
+          .in('application_status', traineeStatuses)
+          .order('created_at', { ascending: false }).order('id')
+          .range(offset, offset + 199);
+        if (result.error) throw new Error(result.error.message);
+        const page = (result.data ?? []) as TraineeRecordRow[];
+        apps.push(...page);
+        if (page.length < 200) break;
       }
-
-      const { data: appRows, error } = await query;
-      if (error) throw new Error(error.message);
-      const apps = (appRows ?? []) as TraineeRecordRow[];
 
       const userIds = Array.from(new Set(apps.map((a) => a.learner_user_id)));
       if (userIds.length === 0) return [];
 
-      const { data: lpRows } = await client
-        .from('learner_profiles')
-        .select('*')
-        .in('user_id', userIds);
-
       const lpByUser = new Map<string, TraineeRecordRow['learner_profiles']>();
-      for (const lp of (lpRows ?? []) as Array<NonNullable<TraineeRecordRow['learner_profiles']> & { user_id: string }>) {
-        lpByUser.set(lp.user_id, lp);
+      for (let offset = 0; offset < userIds.length; offset += 200) {
+        const result = await client.from('learner_profiles').select('*').in('user_id', userIds.slice(offset, offset + 200));
+        if (result.error) throw new Error(result.error.message);
+        for (const lp of (result.data ?? []) as Array<NonNullable<TraineeRecordRow['learner_profiles']> & { user_id: string }>) {
+          lpByUser.set(lp.user_id, lp);
+        }
       }
 
       const hydrated = apps.map((a) => {
-        const matchedLp = lpByUser.get(a.learner_user_id) ?? null;
+        const live = lpByUser.get(a.learner_user_id) ?? null;
+        const matchedLp = a.archived_at && a.registration_snapshot
+          ? ({ ...live, ...a.registration_snapshot, uli_number: live?.uli_number ?? null } as TraineeRecordRow['learner_profiles'])
+          : live;
         const pkg = typeof matchedLp?.scholarship_package === 'string' ? matchedLp.scholarship_package : null;
         return {
           ...a,
@@ -465,7 +465,7 @@ export function TraineeRecordsPage() {
       });
 
       // Keep local role-scoped directory synchronized safely for offline access
-      if (profile?.id && !showArchived) {
+      if (profile?.id) {
         const nowIso = new Date().toISOString();
         await safeDexieWrite(() =>
           offlineDb.cachedTraineeDirectory.bulkPut(
@@ -492,6 +492,7 @@ export function TraineeRecordsPage() {
                 scholarId: h.scholar_id,
                 forwardingId: h.forwarding_id,
                 archivedAt: h.archived_at,
+                completedAt: h.completed_at ?? null,
                 learnerProfileJson: (h.learner_profiles as Record<string, unknown>) ?? null,
                 updatedAt: nowIso,
               };
@@ -521,17 +522,26 @@ export function TraineeRecordsPage() {
     },
   });
 
-  const normalizedSearch = search.trim().toLowerCase();
-  const filteredRows = (recordsQuery.data ?? []).filter((r) => {
-    if (!normalizedSearch) return true;
-    const uli = r.learner_profiles?.uli_number ?? '';
-    return (
-      r.learner_name.toLowerCase().includes(normalizedSearch) ||
-      r.reference_no.toLowerCase().includes(normalizedSearch) ||
-      (r.scholar_id ?? '').toLowerCase().includes(normalizedSearch) ||
-      uli.toLowerCase().includes(normalizedSearch)
-    );
-  });
+  const groups = new Map<string, [TraineeRecordRow, ...TraineeRecordRow[]]>();
+  for (const row of recordsQuery.data ?? []) {
+    const group = groups.get(row.learner_user_id);
+    if (group) {
+      const i = row.course_id ? group.findIndex((entry) => entry.course_id === row.course_id && entry.institution_id === row.institution_id) : -1;
+      if (i < 0) group.push(row);
+      else if (group[i]?.archived_at && !row.archived_at) group[i] = row;
+    }
+    else groups.set(row.learner_user_id, [row]);
+  }
+  const courseName = (row: TraineeRecordRow) => (Array.isArray(row.courses) ? row.courses[0]?.name : row.courses?.name) ?? 'Course record';
+  const searchTerm = search.trim().toLowerCase();
+  const filteredRows = Array.from(groups, ([id, courses]) => ({
+    id, courses, head: courses.find((row) => !row.archived_at) ?? courses[0],
+  })).filter(({ head, courses }) =>
+    (showArchived || !head.archived_at) && courses.some((row) =>
+      [row.learner_name, row.reference_no, row.scholar_id, row.learner_profiles?.uli_number, courseName(row)]
+        .some((value) => value?.toLowerCase().includes(searchTerm))));
+  const learnerCourses = learnerId ? groups.get(learnerId) ?? [] : [];
+  const learner = learnerCourses.find((row) => !row.archived_at) ?? learnerCourses[0];
 
   const unforwardedConfirmed = (recordsQuery.data ?? []).filter(
     (r) => r.application_status === 'confirmed' && !r.archived_at && !r.forwarding_id && r.course_id,
@@ -722,20 +732,15 @@ export function TraineeRecordsPage() {
   }
 
   function handleDownloadForwardingCsv() {
-    const headers = ['Reference No', 'Trainee Name', 'Scholar ID', 'ULI Number', 'Status'];
+    const headers = ['Trainee Name', 'ULI Number', 'Courses', 'Scholar IDs'];
     const lines = [
-      headers.map((h) => sanitizeCsvCell(h)).join(','),
-      ...filteredRows.map((row) =>
-        [
-          row.reference_no,
-          row.learner_name,
-          row.scholar_id ?? 'Unassigned',
-          row.learner_profiles?.uli_number ?? 'Pending ULI',
-          row.application_status,
-        ]
-          .map((cell) => sanitizeCsvCell(cell))
-          .join(','),
-      ),
+      headers.map(sanitizeCsvCell).join(','),
+      ...filteredRows.map(({ head, courses }) => [
+        head.learner_name,
+        head.learner_profiles?.uli_number ?? 'Pending ULI',
+        courses.map(courseName).join(' | '),
+        courses.flatMap((row) => row.scholar_id ?? []).join(' | '),
+      ].map(sanitizeCsvCell).join(',')),
     ];
     const csv = `${lines.join('\n')}\n`;
     const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
@@ -770,7 +775,7 @@ export function TraineeRecordsPage() {
             Trainee Records, ULI &amp; Batch Forwarding
           </h1>
           <p className="text-sm text-slate-500">
-            Search, filter, archive/restore with audit reasons, ULI verification, duplicate checks, and forwarded cohorts.
+            Select a trainee to see their course history and documents.
           </p>
         </div>
 
@@ -801,16 +806,48 @@ export function TraineeRecordsPage() {
         </div>
       )}
 
+      <AppDialog open={Boolean(learner)} onOpenChange={(open) => !open && setLearnerId(null)}
+        title={learner?.learner_name ?? 'Course History'}
+        description={`ULI ${learner?.learner_profiles?.uli_number ?? 'Unassigned'} · ${learnerCourses.length} course record(s)`}>
+        <div className="max-h-[52vh] space-y-2 overflow-auto">
+          {learnerCourses.map((row) => (
+            <section key={row.id} className="space-y-2 rounded-lg border p-3">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <strong className="text-sm">{courseName(row)}</strong>
+                <Badge variant={row.archived_at ? 'outline' : 'success'}>
+                  {row.completed_at ? 'Course Completed' : row.archived_at ? 'Archived' : 'Enrolled'}
+                </Badge>
+              </div>
+              <p className="text-xs text-slate-600">{row.reference_no} · {row.scholar_id ?? 'Scholar ID pending'}</p>
+              <div className="flex flex-wrap gap-1.5">
+                <Button size="sm" variant="secondary" onClick={() => { setLearnerId(null); setSelectedRecord(row); }}>
+                  <Eye className="h-3.5 w-3.5" /> View Record &amp; Docs
+                </Button>
+                {canMutateRecords && !row.completed_at && (
+                  <>
+                    <Button size="sm" variant="ghost" disabled={!isOnline || archiveToggleMutation.isPending}
+                      onClick={() => archiveToggleMutation.mutate(row)}>
+                      <Archive className="h-3.5 w-3.5" /> {row.archived_at ? 'Restore' : 'Archive'}
+                    </Button>
+                    <Button size="sm" variant="outline" disabled={!isOnline}
+                      onClick={() => { setLearnerId(null); setCompletionReason(''); setCompletingRow(row); }}>
+                      Mark Course Complete
+                    </Button>
+                  </>
+                )}
+              </div>
+            </section>
+          ))}
+        </div>
+      </AppDialog>
       {selectedRecord && (
         <StudentDossierDrawer
           record={selectedRecord}
-          canEdit={canMutateRecords}
-          onClose={() => setSelectedRecord(null)}
+          canEdit={canMutateRecords && !selectedRecord.archived_at}
+          onClose={() => { setLearnerId(selectedRecord.learner_user_id); setSelectedRecord(null); }}
           onUpdated={async () => {
-            const refreshed = await queryClient.fetchQuery<TraineeRecordRow[]>({
-              queryKey: ['trainee-records', showArchived],
-            });
-            const latest = refreshed?.find((r) => r.id === selectedRecord.id) ?? null;
+            const refreshed = await recordsQuery.refetch();
+            const latest = refreshed.data?.find((row) => row.id === selectedRecord.id) ?? null;
             setSelectedRecord(latest);
           }}
         />
@@ -886,7 +923,9 @@ export function TraineeRecordsPage() {
               <CardTitle>Trainee Records Directory ({filteredRows.length})</CardTitle>
             </CardHeader>
             <CardContent>
-              {recordsQuery.isFetching ? (
+              {recordsQuery.isError ? (
+                <p role="alert" className="text-sm text-red-700">{recordsQuery.error.message}</p>
+              ) : recordsQuery.isFetching ? (
                 <p className="text-sm text-slate-500">Loading trainee records...</p>
               ) : filteredRows.length === 0 ? (
                 <div className="flex items-start gap-2.5 text-sm text-slate-600">
@@ -903,70 +942,36 @@ export function TraineeRecordsPage() {
                     <table className="w-full text-left text-sm">
                     <thead>
                       <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                        <th className="py-2 pr-4">Reference</th>
                         <th className="py-2 pr-4">Trainee</th>
-                        <th className="py-2 pr-4">Scholar ID</th>
                         <th className="py-2 pr-4">ULI</th>
-                        <th className="py-2 pr-4">Status</th>
+                        <th className="py-2 pr-4">Courses</th>
                         <th className="py-2">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {pagedRecords.map((row) => (
-                        <tr key={row.id}>
-                          <td className="py-2.5 pr-4 font-mono text-xs">{row.reference_no}</td>
-                          <td className="py-2.5 pr-4 font-medium">{row.learner_name}</td>
-                          <td className="py-2.5 pr-4 font-mono text-xs">{row.scholar_id ?? 'Pending'}</td>
-                          <td className="py-2.5 pr-4 font-mono text-xs">{row.learner_profiles?.uli_number ?? 'Unassigned'}</td>
-                          <td className="py-2.5 pr-4 capitalize">{row.completed_at ? 'Completed' : row.application_status}</td>
+                      {pagedRecords.map(({ id, head, courses }) => (
+                        <tr key={id}>
+                          <td className="py-2.5 pr-4">
+                            <button className="text-left font-medium text-teal-800 hover:underline" onClick={() => setLearnerId(id)}>
+                              {head.learner_name}
+                            </button>
+                          </td>
+                          <td className="py-2.5 pr-4 font-mono text-xs">{head.learner_profiles?.uli_number ?? 'Unassigned'}</td>
+                          <td className="py-2.5 pr-4">{courses.length}</td>
                           <td className="py-2.5">
                             <div className="flex flex-wrap gap-1.5">
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="secondary"
-                                onClick={() => setSelectedRecord(row)}
-                              >
-                                <Eye className="h-3.5 w-3.5" /> View / Edit Record &amp; Docs
+                              <Button size="sm" variant="secondary" onClick={() => setLearnerId(id)}>
+                                <Eye className="h-3.5 w-3.5" /> View Learner
                               </Button>
-                              {canMutateRecords && (
-                                <>
-                                  {row.application_status === 'confirmed' ? (
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => {
-                                        setEditingRow(row);
-                                        setUliInput(row.learner_profiles?.uli_number ?? '');
-                                        setEditReason('');
-                                      }}
-                                    >
-                                      Encode ULI
-                                    </Button>
-                                  ) : (
-                                    <span
-                                      className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800"
-                                      title="TESDA Main ULI can only be encoded after enrollment confirmation."
-                                    >
-                                      <Lock className="h-3 w-3" /> ULI Locked
-                                    </span>
-                                  )}
-                                  {!row.completed_at && (
-                                    <>
-                                      <Button type="button" size="sm" variant="ghost" disabled={!isOnline || archiveToggleMutation.isPending}
-                                        onClick={() => archiveToggleMutation.mutate(row)}>
-                                        <Archive className="h-3.5 w-3.5" /> {row.archived_at ? 'Restore' : 'Archive'}
-                                      </Button>
-                                      <Button type="button" size="sm" variant="outline" disabled={!isOnline}
-                                        onClick={() => { setCompletionReason(''); setCompletingRow(row); }}>Mark Course Complete</Button>
-                                    </>
-                                  )}
-                                </>
+                              {canMutateRecords && !head.archived_at && (
+                                <Button size="sm" variant="outline" onClick={() => {
+                                  setEditingRow(head);
+                                  setUliInput(head.learner_profiles?.uli_number ?? '');
+                                  setEditReason('');
+                                }}>Encode ULI</Button>
                               )}
-                              <Button type="button" size="sm" variant="ghost" onClick={() => handleCheckDuplicates(row)}>
-                                Check Duplicates
-                              </Button>
+                              {canMutateRecords && <Button size="sm" variant="ghost" disabled={!isOnline}
+                                onClick={() => void handleCheckDuplicates(head)}>Check Duplicates</Button>}
                             </div>
                           </td>
                         </tr>

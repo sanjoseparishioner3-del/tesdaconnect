@@ -32,6 +32,7 @@ import {
 } from '@/lib/forms/mis0301Schema';
 import { offlineDb, safeDexieWrite } from '@/lib/db/dexie';
 import { isSupabaseConfigured } from '@/lib/env';
+import { prepareDocumentFile } from '@/lib/documents/prepareDocumentFile';
 import { processStaffUploadQueue, saveStaffUpload } from '@/lib/documents/staffUploadQueue';
 import { getSupabaseClient } from '@/lib/supabase';
 import { refreshReactiveQueueCounts } from '@/lib/sync/connectivityMonitor';
@@ -339,6 +340,8 @@ export function StudentDossierDrawer({ record, canEdit, canReviewDocuments = can
   async function handleStaffUploadDoc(docKey: string, file: File) {
     if (!profile) return;
     try {
+      const prepared = await prepareDocumentFile(file);
+      const upload = new File([prepared.blob], prepared.name, { type: prepared.mime });
       // Local-first: saved on this device immediately, uploaded in the background, and sent
       // later automatically when there is no signal now. The file counts as reviewed because a
       // registrar or administrator added it.
@@ -348,7 +351,7 @@ export function StudentDossierDrawer({ record, canEdit, canReviewDocuments = can
         label: `${file.name} (${getDocumentLabel(docKey)})`,
         bucket: 'learner-documents',
         buildPath: (id, name) => `${record.institution_id}/${record.learner_user_id}/${id}_${name}`,
-        file,
+        file: upload,
         table: 'learner_documents',
         buildRow: ({ storagePath, name, mime, size }) => ({
           user_id: record.learner_user_id,
@@ -376,6 +379,7 @@ export function StudentDossierDrawer({ record, canEdit, canReviewDocuments = can
       if (sent > 0) {
         toast.success(`Uploaded and approved "${file.name}".`);
         await queryClient.invalidateQueries({ queryKey: ['student-dossier-docs', record.learner_user_id] });
+        if (reviewPanel) await onUpdated();
       }
       await refreshReactiveQueueCounts(profile.id);
     });
@@ -428,7 +432,7 @@ export function StudentDossierDrawer({ record, canEdit, canReviewDocuments = can
       toast.error(error.message);
       return;
     }
-    toast.success(`Document marked as ${status}.`);
+    toast.success(status === 'approved' ? 'Document verified.' : 'Document returned.');
     await queryClient.invalidateQueries({ queryKey: ['student-dossier-docs', record.learner_user_id] });
     if (reviewPanel) await onUpdated();
   }
@@ -486,7 +490,7 @@ export function StudentDossierDrawer({ record, canEdit, canReviewDocuments = can
         subtitle={
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono font-semibold text-slate-800">{record.reference_no}</span>
-            <Badge variant={isConfirmed ? 'success' : 'warning'}>{record.application_status}</Badge>
+            <Badge variant={isConfirmed ? 'success' : 'warning'}>{record.application_status === 'verified' ? 'Completed' : record.application_status}</Badge>
             <span>Scholar ID: {record.scholar_id ?? 'Pending confirmation'}</span>
             <span>· ULI: {editState.uli_number || 'Pending TESDA Main'}</span>
           </div>
@@ -708,7 +712,7 @@ export function StudentDossierDrawer({ record, canEdit, canReviewDocuments = can
                             </p>
                           </div>
                           <Badge variant={['approved', 'verified'].includes(doc.status) ? 'success' : doc.status === 'rejected' ? 'destructive' : 'warning'}>
-                            {doc.status}
+                            {['approved', 'verified'].includes(doc.status) ? 'Verified' : doc.status}
                           </Badge>
                         </div>
                         {doc.remarks && <p className="text-[11px] text-red-700">Remarks: {doc.remarks}</p>}
@@ -722,7 +726,7 @@ export function StudentDossierDrawer({ record, canEdit, canReviewDocuments = can
                           {canReviewDocuments && isOnline && (
                             <>
                               <Button type="button" size="sm" variant="secondary" disabled={doc.status === 'approved'} onClick={() => void handleReviewDocument(doc, 'approved')}>
-                                <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+                                <CheckCircle2 className="h-3.5 w-3.5" /> Verify Document
                               </Button>
                               <Button type="button" size="sm" variant="ghost" disabled={record.application_status === 'verified'} onClick={() => void handleReviewDocument(doc, 'rejected')}>
                                 <XCircle className="h-3.5 w-3.5" /> Return

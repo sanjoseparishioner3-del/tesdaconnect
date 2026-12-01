@@ -61,7 +61,7 @@ interface EnrollmentActivity {
 }
 
 const enrollmentActivityLabels: Record<EnrollmentActivity['to_status'], string> = {
-  verified: 'Requirements Verified',
+  verified: 'Requirements Completed',
   confirmed: 'Enrollment Confirmed',
   returned: 'Application Returned for Corrections',
   cancelled: 'Enrollment Cancelled',
@@ -310,6 +310,7 @@ export function LearnerPortalPage() {
 
   const liveScheduledAnnQuery = useQuery({
     queryKey: ['learner-scheduled-announcements', userId],
+    refetchInterval: 30_000,
     enabled: isSupabaseConfigured && isOnline && Boolean(userId) && tab === 'schedules',
     queryFn: async () => {
       const client = getSupabaseClient();
@@ -374,7 +375,7 @@ export function LearnerPortalPage() {
           }));
 
     const annItems =
-      isOnline && liveScheduledAnnQuery.data && liveScheduledAnnQuery.data.length > 0
+      isOnline && liveScheduledAnnQuery.data !== undefined
         ? liveScheduledAnnQuery.data
             .filter((a) => Boolean(a.event_date))
             .map((a) => ({
@@ -426,7 +427,7 @@ export function LearnerPortalPage() {
   }, [isOnline, liveBatchesQuery.data, cachedSchedules]);
 
   const announcementsList = React.useMemo(() => {
-    return isOnline && liveScheduledAnnQuery.data && liveScheduledAnnQuery.data.length > 0
+    return isOnline && liveScheduledAnnQuery.data !== undefined
       ? liveScheduledAnnQuery.data.map((a) => ({
           id: a.id,
           title: a.title,

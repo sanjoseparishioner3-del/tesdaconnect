@@ -41,12 +41,15 @@ interface LiveAnnouncementRow {
   published_at: string | null;
   attachment_path: string | null;
   attachment_name: string | null;
+  training_batch_id: string | null;
+  training_batches?: { code: string } | null;
 }
 
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 export function AnnouncementsPage() {
   const profile = useAuthStore((s) => s.profile);
+  const institutionId = useAuthStore((s) => s.activeInstitutionId);
   const { isOnline, lastSyncedAt } = useConnectivityStore();
   const queryClient = useQueryClient();
   const userId = profile?.id ?? '';
@@ -57,6 +60,7 @@ export function AnnouncementsPage() {
   );
   const canPublish = canRolePublishAnnouncements(profile?.role);
 
+  const [batchId, setBatchId] = React.useState('');
   const [title, setTitle] = React.useState('');
   const [body, setBody] = React.useState('');
   const [selectedGroups, setSelectedGroups] = React.useState<SelectableTargetGroup[]>(() =>
@@ -72,15 +76,36 @@ export function AnnouncementsPage() {
     setSelectedGroups(allowedTargetOptions.map((o) => o.id));
   }, [allowedTargetOptions]);
 
+  const batchesQuery = useQuery({
+    queryKey: ['announcement-batches', userId, isOnline],
+    enabled: Boolean(userId) && canPublish,
+    queryFn: async () => {
+      const client = getSupabaseClient();
+      if (!isOnline || !client) {
+        const saved = await offlineDb.cachedSchedules.where('userId').equals(userId).toArray();
+        return saved.map((row) => ({ id: row.id.split(':').at(-1) ?? row.id, institution_id: row.institutionId, code: row.batchCode, name: row.batchName }));
+      }
+      const { data, error } = await client.from('training_batches')
+        .select('id, institution_id, code, name').is('archived_at', null).order('code')
+        .returns<Array<{ id: string; institution_id: string; code: string; name: string }>>();
+      if (error) throw new Error(error.message);
+      return data ?? [];
+    },
+  });
+  const batchOptions = (batchesQuery.data ?? []).filter((batch) =>
+    profile?.role === 'system_administrator' || profile?.institutions.some((campus) => campus.institutionId === batch.institution_id));
+  const selectedBatch = batchOptions.find((batch) => batch.id === batchId);
+
   const liveQuery = useQuery<LiveAnnouncementRow[]>({
     queryKey: ['live-announcements', userId],
+    refetchInterval: 30_000,
     enabled: isSupabaseConfigured && isOnline && Boolean(userId),
     queryFn: async () => {
       const client = getSupabaseClient();
       if (!client) return [];
       const { data, error } = await client
         .from('announcements')
-        .select('id, title, body, audience, target_roles, announcement_type, event_date, event_time, is_draft, published_at, attachment_path, attachment_name')
+        .select('id, title, body, audience, target_roles, announcement_type, event_date, event_time, is_draft, published_at, attachment_path, attachment_name, training_batch_id, training_batches(code)')
         .is('archived_at', null)
         .order('created_at', { ascending: false })
         .limit(50)
@@ -125,7 +150,11 @@ export function AnnouncementsPage() {
       toast.error('Provide a headline and announcement body.');
       return;
     }
-    if (selectedGroups.length === 0) {
+    if (batchId && !selectedBatch) {
+      toast.error('Select an available training batch.');
+      return;
+    }
+    if (!selectedBatch && selectedGroups.length === 0) {
       toast.error('Select at least one allowed target role.');
       return;
     }
@@ -134,7 +163,7 @@ export function AnnouncementsPage() {
       return;
     }
 
-    const { targetRoles, legacyAudience } = expandAndSanitizeTargetRoles(profile?.role, selectedGroups);
+    const { targetRoles, legacyAudience } = expandAndSanitizeTargetRoles(profile?.role, selectedBatch ? ['scholars'] : selectedGroups);
     if (targetRoles.length === 0) {
       toast.error('Target audience is empty or not permitted for your role.');
       return;
@@ -144,7 +173,7 @@ export function AnnouncementsPage() {
     try {
       const draftId = generateStableId();
       const nowIso = new Date().toISOString();
-      const instId = profile?.institutions?.[0]?.institutionId ?? null;
+      const instId = selectedBatch?.institution_id ?? institutionId ?? profile?.institutions?.[0]?.institutionId ?? null;
       const client = getSupabaseClient();
 
       if (attachmentFile) {
@@ -164,6 +193,7 @@ export function AnnouncementsPage() {
           buildRow: ({ storagePath, name, mime, size }) => ({
             client_draft_id: draftId,
             institution_id: instId,
+            training_batch_id: selectedBatch?.id ?? null,
             author_user_id: userId,
             title: title.trim(),
             body: body.trim(),
@@ -197,6 +227,7 @@ export function AnnouncementsPage() {
         const { error: insertErr } = await client.from('announcements').insert({
           client_draft_id: draftId,
           institution_id: instId,
+          training_batch_id: selectedBatch?.id ?? null,
           author_user_id: userId,
           title: title.trim(),
           body: body.trim(),
@@ -216,6 +247,7 @@ export function AnnouncementsPage() {
               draftId,
               payload: {
                 institution_id: instId,
+                training_batch_id: selectedBatch?.id ?? null,
                 title: title.trim(),
                 body: body.trim(),
                 audience: legacyAudience,
@@ -240,6 +272,7 @@ export function AnnouncementsPage() {
           draftId,
           payload: {
             institution_id: instId,
+            training_batch_id: selectedBatch?.id ?? null,
             title: title.trim(),
             body: body.trim(),
             audience: legacyAudience,
@@ -252,12 +285,15 @@ export function AnnouncementsPage() {
         toast.success('Offline: announcement queued. It will be published automatically once you are back online.');
       }
 
+      setBatchId('');
       setTitle('');
       setBody('');
       setEventDate('');
       setEventTime('');
       setAnnouncementType('general');
       setAttachmentFile(null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not publish the announcement.');
     } finally {
       setSaving(false);
     }
@@ -275,12 +311,12 @@ export function AnnouncementsPage() {
   }
 
   const displayedBulletins =
-    isOnline && liveQuery.data && liveQuery.data.length > 0
+    isOnline && liveQuery.data !== undefined
       ? liveQuery.data.map((a) => ({
           id: a.id,
           title: a.title,
           body: a.body,
-          audienceLabel: formatTargetRolesSummary(a.target_roles, a.audience),
+          audienceLabel: a.training_batch_id ? a.training_batches?.code ?? 'Assigned batch' : formatTargetRolesSummary(a.target_roles, a.audience),
           announcementType: a.announcement_type ?? 'general',
           eventDate: a.event_date ?? null,
           eventTime: a.event_time ?? null,
@@ -391,6 +427,14 @@ export function AnnouncementsPage() {
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
+                  <Label htmlFor="announcement-batch">Training batch</Label>
+                  <select id="announcement-batch" value={batchId} onChange={(event) => setBatchId(event.target.value)}
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
+                    <option value="">Publish by role</option>
+                    {batchOptions.map((batch) => <option key={batch.id} value={batch.id}>{batch.code} · {batch.name}</option>)}
+                  </select>
+                  {batchesQuery.isError && <p role="alert" className="text-xs text-red-700">{batchesQuery.error.message}</p>}
+                  {batchId ? <p className="text-xs text-slate-600">Recipients are learners enrolled in this batch.</p> : <>
                   <Label>Allowed Recipient Roles</Label>
                   <div className="flex flex-wrap gap-2">
                     {allowedTargetOptions.map((opt) => {
@@ -410,6 +454,7 @@ export function AnnouncementsPage() {
                       );
                     })}
                   </div>
+                  </>}
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="ann_event_time">Event Time (Optional)</Label>
