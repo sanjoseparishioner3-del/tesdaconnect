@@ -94,7 +94,7 @@ vi.mock('@/lib/supabase', () => ({
   }),
 }));
 
-function renderLoginRoutes(initialEntries: Array<string | { pathname: string; state?: unknown }> = ['/login']) {
+function renderLoginRoutes(initialEntries: Array<string | { pathname: string; search?: string; state?: unknown }> = ['/login?campus=MIF&role=registrar']) {
   return render(
     <MemoryRouter initialEntries={initialEntries}>
       <Routes>
@@ -144,12 +144,9 @@ describe('Unified TCTESDAConnect Login Experience & Role-Based Security', () => 
 
     expect(screen.getByRole('heading', { name: /Training Operations Management System/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Welcome Back/i })).toBeInTheDocument();
-    expect(screen.getByTestId('portal-description')).toHaveTextContent(/Scholar and student sign-in/i);
 
-    // Two clearly labelled portals: Scholar / Student (default) and Staff
-    expect(screen.getByRole('tab', { name: /Scholar \/ Student/i })).toHaveAttribute('aria-selected', 'true');
-    await user.click(screen.getByRole('tab', { name: /^Staff$/i }));
-    expect(screen.getByTestId('portal-description')).toHaveTextContent(/Staff sign-in/i);
+    // The form says which institution and role were chosen, and offers to change them
+    expect(screen.getByTestId('portal-description')).toHaveTextContent(/Signing in to MIF as Registrar/i);
     expect(screen.queryByRole('button', { name: /Sign in with Google/i })).not.toBeInTheDocument();
 
     // Support drawers & navigation links
@@ -266,7 +263,7 @@ describe('Unified TCTESDAConnect Login Experience & Role-Based Security', () => 
       error: null,
     });
 
-    renderLoginRoutes([{ pathname: '/login', state: { from: '/dashboard' } }]);
+    renderLoginRoutes([{ pathname: '/login', search: '?campus=MIF&role=registrar', state: { from: '/dashboard' } }]);
     await user.type(screen.getByLabelText(/Email Address/i), 'juan@scholar.ph');
     await user.type(screen.getByLabelText(/^Password$/i), 'StrongPass!123');
     await user.click(screen.getByRole('button', { name: /^Sign In$/i }));
@@ -377,7 +374,7 @@ describe('Unified TCTESDAConnect Login Experience & Role-Based Security', () => 
       error: null,
     });
 
-    renderLoginRoutes();
+    renderLoginRoutes(['/login?portal=staff']);
     await user.type(screen.getByLabelText(/Email Address/i), 'shared.registrar@tesda.ph');
     await user.type(screen.getByLabelText(/^Password$/i), 'StrongPass!123');
     await user.click(screen.getByRole('button', { name: /^Sign In$/i }));

@@ -40,8 +40,8 @@ export const ROLE_LABELS: Record<AppRole, string> = {
   registrar: 'Registrar',
   focal_person: 'Focal Person',
   trainer: 'Trainer',
-  applicant: 'Applicant',
-  scholar: 'Scholar',
+  applicant: 'Trainee Applicant',
+  scholar: 'Trainee',
   tesda_viewer: 'TESDA Viewer',
 };
 

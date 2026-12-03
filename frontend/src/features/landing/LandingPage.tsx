@@ -61,7 +61,7 @@ const OFFLINE_STEPS = [
 ];
 
 const ROLES = [
-  { title: 'Scholars and applicants', icon: GraduationCap, text: 'Register, upload requirements, see your schedule and carry your digital ID.' },
+  { title: 'Trainees and applicants', icon: GraduationCap, text: 'Register, upload requirements, see your schedule and carry your digital ID.' },
   { title: 'Registrars', icon: UserCheck, text: 'Verify documents, confirm enrollments and encode ULI after confirmation.' },
   { title: 'Focal Persons and trainers', icon: Users, text: 'Track progress and achievement charts and manage learning materials.' },
   { title: 'Administrators', icon: Building2, text: 'Schedule batches, publish announcements and manage accounts and reports.' },

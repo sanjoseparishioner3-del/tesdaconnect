@@ -46,7 +46,7 @@ describe('report filters', () => {
 
   it('describes the filters for the printed header', () => {
     expect(describeFilters({ scholar: 'scholars', course: 'Welding', institution: 'MIF' })).toBe(
-      'Scholars only (confirmed) · Course: Welding · Campus: MIF',
+      'Enrolled trainees only (confirmed) · Course: Welding · Campus: MIF',
     );
     expect(describeFilters({ scholar: 'all', course: '', institution: 'ALL' })).toContain('All authorized campuses');
   });

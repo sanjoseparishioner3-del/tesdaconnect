@@ -78,6 +78,8 @@ export function CompetencyAndAttendancePage() {
 
   // Strictly managed by Focal Person per TESDA workflow rules; Admins and Registrars oversee read-only
   const canManageCharts = profile?.role === 'focal_person';
+  // Trainers score tasks too (Institutional Assessment). Setting up charts stays with the Focal Person.
+  const canScore = canManageCharts || profile?.role === 'trainer';
 
   const [activeTab, setActiveTab] = React.useState<'competency' | 'setup' | 'workflow'>('competency');
   const [selectedBatchId, setSelectedBatchId] = React.useState('');
@@ -375,7 +377,7 @@ export function CompetencyAndAttendancePage() {
       taskId: string;
       status: TaskStatus;
     }) => {
-      if (!canManageCharts) throw new Error('Only Focal Person may score scholar Progress & Achievement tasks.');
+      if (!canScore) throw new Error('Only the Focal Person or a Trainer may score scholar Progress & Achievement tasks.');
       if (!profile) throw new Error('Authenticated user required.');
       const client = getSupabaseClient();
 
@@ -587,7 +589,7 @@ export function CompetencyAndAttendancePage() {
           </CardHeader>
           <CardContent className="space-y-3 text-sm text-slate-600">
             {scholars.length === 0 ? (
-              <p>No confirmed scholars in this batch yet. Scholars are placed in a batch when the Registrar confirms them.</p>
+              <p>No confirmed trainees in this batch yet. Trainees are placed in a batch when the Registrar confirms them.</p>
             ) : chartUnits.length === 0 ? (
               <p>
                 {activeChart?.name ?? 'This chart'} has no units and tasks yet. The Focal Person adds them under <strong>Configure Tasks &amp; Units</strong>.
@@ -652,7 +654,7 @@ export function CompetencyAndAttendancePage() {
                                             <span className="mr-1.5 font-semibold text-teal-800">T{task.task_number}</span>
                                             {task.name}
                                           </p>
-                                          {canManageCharts ? (
+                                          {canScore ? (
                                             <div className="flex flex-wrap gap-1.5" role="group" aria-label={`Result for task ${task.task_number}`}>
                                               {(['output_correct', 'competent', 'not_yet_competent'] as const).map((status) => (
                                                 <Button

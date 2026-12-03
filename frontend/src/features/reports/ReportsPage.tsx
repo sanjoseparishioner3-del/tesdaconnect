@@ -35,7 +35,7 @@ const REPORT_TYPES = [
   { id: 'incomplete-records', title: 'Incomplete Record Report', desc: 'Applications below 100% completeness awaiting missing MIS 03-01 inputs.' },
   { id: 'missing-documents', title: 'Missing / Rejected Document Report', desc: 'Pending or rejected learner uploads requiring registrar follow-up.' },
   { id: 'schedule-report', title: 'Training Schedule Report', desc: 'Date ranges, next class sessions, and overlap compliance checks.' },
-  { id: 'institution-summary', title: 'Institution-Level Summary Report', desc: 'Campus-level totals, intake capacity, and duration readiness.' },
+  { id: 'batch-overview', title: 'Complete and Incomplete per Batch', desc: 'How many trainees are complete or still incomplete in every batch, with a total.' },
 ] as const;
 
 type ReportId = (typeof REPORT_TYPES)[number]['id'];
@@ -104,21 +104,9 @@ export function ReportsPage() {
       if (!client || !isSupabaseConfigured || !isOnline) {
         if (!profile?.id) return [];
 
-        if (selectedReport === 'institution-summary') {
-          return (profile.institutions ?? [])
-            .filter((i) => institutionFilter === 'ALL' || i.code === institutionFilter)
-            .map((i) => ({
-              referenceNo: i.code,
-              scholarId: null,
-              uliNumber: null,
-              fullName: i.name,
-              courseName: 'Assigned Campus Scope',
-              status: 'active',
-              completeness: 100,
-              missingRequirements: 'Cached Offline Snapshot',
-            }));
+        if (selectedReport === 'batch-overview') {
+          return [];
         }
-
         if (selectedReport === 'schedule-report' || selectedReport === 'batch-summary') {
           const cached = await offlineDb.cachedSchedules.where('userId').equals(profile.id).toArray();
           return cached
@@ -199,24 +187,50 @@ export function ReportsPage() {
         return [];
       }
 
-      if (selectedReport === 'institution-summary') {
-        const { data, error } = await client
-          .from('institutions')
-          .select('code, name, address, is_active')
-          .order('code', { ascending: true });
-        if (error) throw new Error(error.message);
-        return ((data ?? []) as Array<{ code: string; name: string; address: string | null; is_active: boolean }>)
-          .filter((i) => institutionFilter === 'ALL' || i.code === institutionFilter)
-          .map((i) => ({
-            referenceNo: i.code,
+      if (selectedReport === 'batch-overview') {
+        const batches = await client
+          .from('training_batches')
+          .select('id, code, name, school_year, institutions(code)')
+          .is('archived_at', null)
+          .order('school_year', { ascending: false, nullsFirst: false })
+          .order('batch_number', { ascending: true })
+          .limit(60)
+          .returns<Array<{ id: string; code: string; name: string; school_year: string | null; institutions: { code: string } | Array<{ code: string }> | null }>>();
+        if (batches.error) throw new Error(batches.error.message);
+        const rows = [] as Array<{ referenceNo: string; scholarId: string | null; uliNumber: string | null; fullName: string; courseName: string; status: string; completeness: number; missingRequirements: string }>;
+        let allComplete = 0;
+        let allTotal = 0;
+        for (const batch of batches.data ?? []) {
+          const inst = Array.isArray(batch.institutions) ? batch.institutions[0] : batch.institutions;
+          if (institutionFilter !== 'ALL' && inst?.code !== institutionFilter) continue;
+          const result = await client.rpc('get_batch_completeness', { p_batch_id: batch.id });
+          const list = (Array.isArray(result.data) ? result.data : []) as Array<{ score: number }>;
+          const complete = list.filter((r) => r.score === 100).length;
+          const average = list.length ? Math.round(list.reduce((sum, r) => sum + r.score, 0) / list.length) : 0;
+          allComplete += complete;
+          allTotal += list.length;
+          rows.push({
+            referenceNo: batch.code,
             scholarId: null,
             uliNumber: null,
-            fullName: i.name,
-            courseName: i.address ?? 'Occidental Mindoro',
-            status: i.is_active ? 'active' : 'inactive',
-            completeness: 100,
-            missingRequirements: 'Scoped institutional directory',
-          }));
+            fullName: batch.name,
+            courseName: batch.school_year ? `SY ${batch.school_year}` : 'No school year',
+            status: `${complete} complete · ${list.length - complete} incomplete`,
+            completeness: average,
+            missingRequirements: `${list.length} trainee(s)`,
+          });
+        }
+        rows.push({
+          referenceNo: 'TOTAL',
+          scholarId: null,
+          uliNumber: null,
+          fullName: 'All batches',
+          courseName: '',
+          status: `${allComplete} complete · ${allTotal - allComplete} incomplete`,
+          completeness: allTotal ? Math.round((allComplete / allTotal) * 100) : 0,
+          missingRequirements: `${allTotal} trainee(s)`,
+        });
+        return rows;
       }
 
       if (selectedReport === 'batch-summary' || selectedReport === 'schedule-report') {

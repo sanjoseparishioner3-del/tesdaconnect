@@ -571,7 +571,7 @@ export function LearnerPortalPage() {
             fullName: profile?.fullName ?? 'Learner',
             email: profile?.email,
             systemAccountId: userId || 'SYSTEM-ACCOUNT',
-            roleLabel: profile ? ROLE_LABELS[profile.role] : 'Scholar / Student',
+            roleLabel: profile ? ROLE_LABELS[profile.role] : 'Trainee',
             institutionCode: relInst?.code ?? profile?.institutions?.[0]?.code,
             institutionName: relInst?.name ?? profile?.institutions?.[0]?.name,
             courseName: relCourse?.name,

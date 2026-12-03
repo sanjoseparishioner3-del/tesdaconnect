@@ -129,7 +129,7 @@ describe('user guide is filtered by role', () => {
         <UserGuidePage />
       </MemoryRouter>,
     );
-    expect(screen.getAllByText('Scholar').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Trainee').length).toBeGreaterThan(0);
     expect(screen.queryByText('Registrar')).not.toBeInTheDocument();
     expect(screen.queryByText('Focal Person')).not.toBeInTheDocument();
     expect(screen.queryByText('System Administrator', { selector: '[class*="text-base"]' })).not.toBeInTheDocument();

@@ -24,7 +24,7 @@ describe('Converted UI & Flat Non-Collapsible Navigation', () => {
   it('omits manual offline checkbox, automatically enables offline support, and validates inputs', async () => {
     const user = userEvent.setup();
     render(
-      <MemoryRouter initialEntries={['/login']}>
+      <MemoryRouter initialEntries={['/login?campus=MIF&role=registrar']}>
         <LoginPage />
       </MemoryRouter>,
     );

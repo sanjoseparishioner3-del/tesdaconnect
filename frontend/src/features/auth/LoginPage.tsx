@@ -6,7 +6,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { LoginBrandingPanel } from '@/features/auth/components/LoginBrandingPanel';
 import { LoginForm, type MfaChallengePrompt } from '@/features/auth/components/LoginForm';
-import { readPortal } from '@/features/auth/loginPortal';
+import { readLoginChoice, readPortal, roleLabel, roleMatchesChoice } from '@/features/auth/loginPortal';
 import { isNetworkOrServerOutage } from '@/features/auth/authErrors';
 import { loginFormSchema, type LoginFormValues } from '@/features/auth/loginSchema';
 import { fetchAuthenticatedProfile, refreshOfflineCachesForUser } from '@/lib/authProfile';
@@ -58,6 +58,7 @@ export function LoginPage() {
   const routeState = (location.state as LoginRouteState | null) ?? null;
   const [portalParams] = useSearchParams();
   const portalChoice = readPortal(portalParams);
+  const loginChoice = readLoginChoice(portalParams);
 
   const [authError, setAuthError] = React.useState<string | null>(null);
   const [mfaChallenge, setMfaChallenge] = React.useState<{
@@ -243,8 +244,12 @@ export function LoginPage() {
 
     toast.success(`Signed in as ${userProfile.fullName}`);
     const learnerAccount = userProfile.role === 'scholar' || userProfile.role === 'applicant';
-    if (portalChoice === 'staff' && learnerAccount) {
-      toast.info('This is a scholar account, so the Scholar portal is opening.');
+    if (loginChoice.role && !roleMatchesChoice(userProfile.role, loginChoice.role)) {
+      toast.info(`This account is a ${ROLE_LABELS[userProfile.role]}, not a ${roleLabel(loginChoice.role)}. Opening the ${ROLE_LABELS[userProfile.role]} workspace.`);
+    } else if (loginChoice.role) {
+      // matches the chosen role
+    } else if (portalChoice === 'staff' && learnerAccount) {
+      toast.info('This is a trainee account, so the Trainee portal is opening.');
     } else if (portalChoice === 'scholar' && !learnerAccount) {
       toast.info(`This is a ${ROLE_LABELS[userProfile.role]} account, so your staff workspace is opening.`);
     }
@@ -252,6 +257,17 @@ export function LoginPage() {
   }
 
   async function continueAfterMfaOrProfile(completion: PendingAuthCompletion) {
+    // The institution chosen on the sign-in page opens directly when the account belongs to it.
+    const chosenCampus = loginChoice.campus
+      ? completion.profile.institutions.find((i) => i.code.toUpperCase() === loginChoice.campus)
+      : undefined;
+    if (chosenCampus) {
+      await finalizeSessionAndRedirect(completion, chosenCampus.institutionId);
+      return;
+    }
+    if (loginChoice.campus && completion.profile.role !== 'system_administrator' && completion.profile.institutions.length > 0) {
+      toast.info(`This account belongs to ${completion.profile.institutions.map((i) => i.code).join(', ')}, not ${loginChoice.campus}.`);
+    }
     if (completion.profile.institutions.length > 1) {
       setPendingWorkspace(completion);
       return;

@@ -187,7 +187,7 @@ export function DigitalSystemIdCard(props: DigitalSystemIdCardProps) {
                           ) : (
                             <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-slate-50 to-slate-200 text-[#0f295c]">
                               <span className="text-3xl font-extrabold tracking-tight">{initials || 'TC'}</span>
-                              <span className="mt-1 px-2 text-[9px] font-medium text-slate-500">2x2 ID Photo</span>
+                              <span className="mt-1 px-2 text-[9px] font-medium text-slate-500">1x1 ID Photo</span>
                             </div>
                           )}
                         </div>
@@ -204,7 +204,7 @@ export function DigitalSystemIdCard(props: DigitalSystemIdCardProps) {
                         {props.fullName || 'Learner Profile'}
                       </h3>
                       <p className="text-[10.5px] font-semibold uppercase tracking-wider text-teal-700">
-                        {props.roleLabel || 'Scholar / Student System Account'}
+                        {props.roleLabel || 'Trainee System Account'}
                       </p>
                     </div>
 
@@ -413,7 +413,7 @@ export function DigitalSystemIdCard(props: DigitalSystemIdCardProps) {
                           ) : (
                             <div className="flex h-full w-full flex-col items-center justify-center bg-slate-100 text-[#0f295c]">
                               <span className="text-xl font-bold">{initials}</span>
-                              <span className="text-[7.5px] text-slate-500">2x2 Photo</span>
+                              <span className="text-[7.5px] text-slate-500">1x1 Photo</span>
                             </div>
                           )}
                         </div>
@@ -608,7 +608,7 @@ export function DigitalSystemIdCard(props: DigitalSystemIdCardProps) {
                       ) : (
                         <div className="flex h-full w-full flex-col items-center justify-center bg-slate-100 text-[#0f295c]">
                           <span className="text-2xl font-bold">{initials}</span>
-                          <span className="text-[8px] text-slate-500">2x2 Photo</span>
+                          <span className="text-[8px] text-slate-500">1x1 Photo</span>
                         </div>
                       )}
                     </div>

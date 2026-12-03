@@ -15,7 +15,7 @@ import { getSupabaseClient } from '@/lib/supabase';
  * Create account for scholars and students. The email must be verified before the account can be used,
  * so only real, working email addresses end up with an account.
  */
-export function CreateAccountForm({ isOnline, onBack }: { isOnline: boolean; onBack: () => void }) {
+export function CreateAccountForm({ isOnline, onBack, campusCode = null }: { isOnline: boolean; onBack: () => void; campusCode?: string | null }) {
   const [error, setError] = React.useState<string | null>(null);
   const [outcome, setOutcome] = React.useState<{ kind: SignupOutcome; email: string } | null>(null);
 
@@ -40,7 +40,11 @@ export function CreateAccountForm({ isOnline, onBack }: { isOnline: boolean; onB
       email: values.email,
       password: values.password,
       options: {
-        data: { full_name: values.fullName.trim(), signup_source: 'scholar_portal' },
+        data: {
+          full_name: values.fullName.trim(),
+          signup_source: 'scholar_portal',
+          ...(campusCode ? { institution_code: campusCode } : {}),
+        },
         emailRedirectTo: `${window.location.origin}/login`,
       },
     });

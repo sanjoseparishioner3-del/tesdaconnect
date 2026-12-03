@@ -687,6 +687,21 @@ export function StudentDossierDrawer({ record, canEdit, canReviewDocuments = can
 
         {dossierTab === 'documents' && (
           <div className="space-y-4">
+            {(() => {
+              // The documents needed to verify a trainee: PSA birth certificate and a valid ID.
+              const needed = ['psa_birth_certificate', 'government_id'];
+              const done = needed.every((key) =>
+                docs.some((d) => normalizeDocumentTypeKey(d.document_type) === key && ['approved', 'verified'].includes(d.status)),
+              );
+              return (
+                <p
+                  data-testid="documents-overall"
+                  className={done ? 'rounded-lg bg-emerald-50 p-2.5 text-sm font-semibold text-emerald-800' : 'rounded-lg bg-amber-50 p-2.5 text-sm font-semibold text-amber-900'}
+                >
+                  {done ? 'Documents: Completed' : 'Documents: not complete yet (the PSA birth certificate and a valid ID must be verified)'}
+                </p>
+              );
+            })()}
             <div className="grid gap-3 md:grid-cols-2">
               {TESDA_REQUIRED_DOCUMENTS.map((reqDoc) => {
                 const matchingDocs = docs.filter((d) => normalizeDocumentTypeKey(d.document_type) === reqDoc.key);

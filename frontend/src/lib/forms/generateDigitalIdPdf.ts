@@ -68,7 +68,7 @@ export async function downloadDigitalSystemIdPdf(props: DigitalSystemIdCardProps
     font: fontBold,
     color: slate900,
   });
-  page.drawText(props.roleLabel || 'Scholar / Student System Account', {
+  page.drawText(props.roleLabel || 'Trainee System Account', {
     x: 20,
     y: 248,
     size: 9,

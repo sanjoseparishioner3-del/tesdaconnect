@@ -70,7 +70,7 @@ export function formatTargetRolesSummary(targetRoles?: string[] | null, fallback
     return fallbackAudience ?? 'all';
   }
   const labels: string[] = [];
-  if (targetRoles.includes('scholar') || targetRoles.includes('applicant')) labels.push('Scholars/Students');
+  if (targetRoles.includes('scholar') || targetRoles.includes('applicant')) labels.push('Trainees');
   if (targetRoles.includes('registrar')) labels.push('Registrar');
   if (targetRoles.includes('focal_person')) labels.push('Focal Person');
   return labels.length > 0 ? labels.join(' · ') : fallbackAudience ?? 'all';

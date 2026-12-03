@@ -98,7 +98,7 @@ export function AnnouncementsPage() {
         return saved.map((row) => ({ id: row.id.split(':').at(-1) ?? row.id, institution_id: row.institutionId, code: row.batchCode, name: row.batchName }));
       }
       const { data, error } = await client.from('training_batches')
-        .select('id, institution_id, code, name').is('archived_at', null).order('code')
+        .select('id, institution_id, code, name').is('archived_at', null).in('status', ['upcoming', 'in_training']).order('code')
         .returns<Array<{ id: string; institution_id: string; code: string; name: string }>>();
       if (error) throw new Error(error.message);
       return data ?? [];
@@ -370,9 +370,9 @@ export function AnnouncementsPage() {
           </h1>
           <p className="hidden text-sm text-slate-500 sm:block">
             {profile?.role === 'registrar'
-              ? 'Registrars may announce exclusively to Focal Persons and Scholars / Students.'
+              ? 'Registrars may announce exclusively to Focal Persons and Trainees.'
               : canPublish
-                ? 'Administrators may announce to Scholars / Students, Registrar, and Focal Person. Schedule notices appear on the Calendar.'
+                ? 'Administrators may announce to Trainees, Registrar, and Focal Person. Schedule notices appear on the Calendar.'
                 : 'View-only campus announcements and schedule notices from Administrators and Registrars (viewable offline once synced).'}
           </p>
         </div>
@@ -391,7 +391,7 @@ export function AnnouncementsPage() {
       {!canPublish && (
         <div className="hidden items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 md:flex">
           <Eye className="h-4 w-4 text-slate-600" />
-          View-only bulletin access: Focal Persons and Scholars/Students receive and review announcements published by Administrators and Registrars.
+          View-only bulletin access: Focal Persons and Trainees receive and review announcements published by Administrators and Registrars.
         </div>
       )}
 
@@ -401,8 +401,8 @@ export function AnnouncementsPage() {
             <CardTitle>Compose Announcement</CardTitle>
             <CardDescription>
               {profile?.role === 'registrar'
-                ? 'Allowed targets for Registrar: Focal Person and Scholars / Students only.'
-                : 'Allowed targets for Admin: Scholars / Students, Registrar, and Focal Person.'}{' '}
+                ? 'Allowed targets for Registrar: Focal Person and Trainees only.'
+                : 'Allowed targets for Admin: Trainees, Registrar, and Focal Person.'}{' '}
               Add an optional Event Date to display this announcement in Student &amp; Staff Schedules Calendar.
             </CardDescription>
           </CardHeader>
@@ -452,7 +452,7 @@ export function AnnouncementsPage() {
                   <Label htmlFor="announcement-batch">Training batch</Label>
                   <select id="announcement-batch" value={batchId} onChange={(event) => setBatchId(event.target.value)}
                     className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
-                    <option value="">Publish by role</option>
+                    <option value="">Publish by role (no specific batch)</option>
                     {batchOptions.map((batch) => <option key={batch.id} value={batch.id}>{batch.code} · {batch.name}</option>)}
                   </select>
                   {batchesQuery.isError && <p role="alert" className="text-xs text-red-700">{batchesQuery.error.message}</p>}

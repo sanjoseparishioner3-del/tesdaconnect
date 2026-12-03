@@ -212,7 +212,10 @@ export function ScholarHome(props: ScholarHomeProps) {
               {docsSubmitted}/{docsRequired}
             </span>
           </div>
-          <p className="mt-2 text-xs font-medium text-slate-700">Documents</p>
+          <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-slate-700">
+            Documents
+            {docsDone && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">Completed</span>}
+          </p>
           <div className="mt-2">
             <Bar value={docsRequired ? (docsSubmitted / docsRequired) * 100 : 0} tone={docsDone ? 'emerald' : 'teal'} />
           </div>

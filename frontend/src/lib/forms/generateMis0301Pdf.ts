@@ -207,7 +207,7 @@ export async function buildMis0301PdfBytes(
   page1.drawRectangle({ x: left, y: y - 58, width: contentWidth, height: 58, borderWidth: 0.9, borderColor: rgb(0.15, 0.18, 0.25) });
   page1.drawText('LEARNERS PROFILE FORM', { x: left + 95, y: y - 34, size: 13.5, font: fontBold, color: rgb(0.05, 0.08, 0.12) });
 
-  // Embed attached 2x2 ID picture if provided
+  // Embed attached 1x1 ID picture if provided
   let embeddedIdPic: PDFImage | null = null;
   if (filled && values.id_picture_url && values.id_picture_url.startsWith('data:image/')) {
     try {
@@ -240,7 +240,7 @@ export async function buildMis0301PdfBytes(
       height: 46,
     });
   } else {
-    page1.drawText('2x2 I.D. Picture', { x: left + contentWidth - 76, y: y - 31, size: 7, font: fontReg, color: rgb(0.25, 0.28, 0.35) });
+    page1.drawText('1x1 I.D. Picture', { x: left + contentWidth - 76, y: y - 31, size: 7, font: fontReg, color: rgb(0.25, 0.28, 0.35) });
   }
 
   y -= 58;

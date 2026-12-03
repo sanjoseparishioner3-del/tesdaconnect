@@ -14,6 +14,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { useConnectivityStore } from '@/stores/connectivityStore';
 import { CAMPUS_STATUS_LABEL, loadCampuses, type CampusRow } from '@/lib/campuses';
 import { validateCampusForm } from './campuses';
+import { MoveAccountCard } from './MoveAccountCard';
 import {
   friendlyPeriodError,
   getPeriodState,
@@ -510,7 +511,7 @@ export function InstitutionsAdminPage() {
                         <div>
                           <div className="flex items-baseline justify-between text-xs text-slate-600">
                             <span>
-                              <strong className="text-sm text-slate-900">{used}</strong> of {period.quota} scholars confirmed
+                              <strong className="text-sm text-slate-900">{used}</strong> of {period.quota} trainees confirmed
                             </span>
                             <span>{percent}%</span>
                           </div>
@@ -520,7 +521,7 @@ export function InstitutionsAdminPage() {
                             aria-valuemin={0}
                             aria-valuemax={100}
                             aria-valuenow={percent}
-                            aria-label={`${used} of ${period.quota} scholars confirmed`}
+                            aria-label={`${used} of ${period.quota} trainees confirmed`}
                           >
                             <div className={cn('h-full rounded-full', percent >= 100 ? 'bg-red-500' : percent >= 80 ? 'bg-amber-500' : 'bg-teal-600')} style={{ width: `${percent}%` }} />
                           </div>
@@ -558,6 +559,8 @@ export function InstitutionsAdminPage() {
           <p className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">No campuses to show.</p>
         )}
       </div>
+
+      {isSysAdmin && <MoveAccountCard institutions={institutions} disabled={!isOnline} />}
 
       <p className="px-1 text-xs leading-relaxed text-slate-500">
         A slot is used when the registrar confirms a scholar. If a scholar backs out and is archived, the slot is freed. When the last slot is confirmed, the period closes by itself. The registrar cannot confirm past the quota. Slots are counted using the Philippine date. A registration saved offline is checked when it reaches the server, and the scholar sees the reason in Sync Center if it is refused.

@@ -407,7 +407,7 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
     if (photoInputRef.current) {
       photoInputRef.current.value = '';
     }
-    toast.info('The attached 2x2 ID picture was removed.');
+    toast.info('The attached 1x1 ID picture was removed.');
   }
 
   async function handleSaveDraftLocally() {
@@ -628,6 +628,26 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
       toast.info('Registration saved on this device and waiting to upload.');
     }
   }
+
+  const [packages, setPackages] = React.useState<Array<{ id: string; institution_id: string; name: string; description: string | null }>>([]);
+  React.useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client || !isOnline || !isSupabaseConfigured) return;
+    let active = true;
+    void client
+      .from('scholarship_packages')
+      .select('id, institution_id, name, description')
+      .eq('is_active', true)
+      .order('name')
+      .returns<Array<{ id: string; institution_id: string; name: string; description: string | null }>>()
+      .then((result) => {
+        if (active && !result.error) setPackages(result.data ?? []);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOnline]);
+  const campusPackages = packages.filter((pkg) => pkg.institution_id === watchedValues.institution_id);
 
   const filteredCourses = React.useMemo(() => {
     return courses.filter((c) => (!watchedValues.institution_id || c.institution_id === watchedValues.institution_id)
@@ -877,20 +897,20 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
             <CardContent className="grid gap-4 p-6 sm:grid-cols-2 lg:grid-cols-3">
               {step === 0 && (
                 <>
-                  {/* 2x2 ID Picture Attachment */}
+                  {/* 1x1 ID Picture Attachment */}
                   <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4 sm:col-span-2 lg:col-span-3">
                     <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                      <div className="relative flex h-36 w-32 shrink-0 items-center justify-center overflow-hidden rounded-lg border-2 border-slate-300 bg-white shadow-inner">
+                      <div className="relative flex aspect-square h-32 w-32 shrink-0 items-center justify-center overflow-hidden rounded-lg border-2 border-slate-300 bg-white shadow-inner">
                         {watchedValues.id_picture_url ? (
                           <img
                             src={watchedValues.id_picture_url}
-                            alt="2x2 ID Preview"
+                            alt="1x1 ID Preview"
                             className="h-full w-full object-cover"
                           />
                         ) : (
                           <div className="flex flex-col items-center justify-center p-2 text-center text-slate-400">
                             <Camera className="h-8 w-8 stroke-1 text-slate-400" />
-                            <span className="mt-1 text-xs font-semibold uppercase tracking-wider text-slate-500">2x2 ID Photo</span>
+                            <span className="mt-1 text-xs font-semibold uppercase tracking-wider text-slate-500">1x1 ID Photo</span>
                             <span className="text-[10px] text-slate-400">White Background</span>
                           </div>
                         )}
@@ -898,14 +918,14 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
                       <div className="flex-1 space-y-2">
                         <div className="flex items-center gap-2">
                           <Label className="text-sm font-bold text-slate-900">
-                            Attach Official 2x2 ID Picture
+                            Attach Official 1x1 ID Picture
                           </Label>
                           <Badge variant="outline" className="text-[11px] font-normal text-slate-600">
                             MIS 03-01 Compliant
                           </Badge>
                         </div>
                         <p className="text-xs text-slate-600 leading-relaxed">
-                          Attach a clear 2x2 ID picture with a white background, wearing a collared shirt, taken within the last 6 months. It appears automatically in the Form Preview and the official TESDA PDF.
+                          Attach a clear 1x1 ID picture with a white background, wearing a collared shirt, taken within the last 6 months. It appears automatically in the Form Preview and the official TESDA PDF.
                         </p>
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           <input
@@ -923,7 +943,7 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
                             onClick={() => photoInputRef.current?.click()}
                           >
                             <Upload className="h-3.5 w-3.5" />
-                            {watchedValues.id_picture_url ? 'Replace 2x2 Picture' : 'Upload 2x2 Picture'}
+                            {watchedValues.id_picture_url ? 'Replace 1x1 Picture' : 'Upload 1x1 Picture'}
                           </Button>
                           {watchedValues.id_picture_url && (
                             <Button
@@ -1211,8 +1231,21 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
               {step === 3 && (
                 <>
                   <div className="space-y-1.5">
-                    <Label htmlFor="institution_id">Campus / TESDA Institution</Label>
-                    {editingCompleted ? (
+                    <Label htmlFor="institution_id">Institution</Label>
+                    {profile?.role !== 'system_administrator' && !editingCompleted ? (
+                      <>
+                        <Input
+                          id="institution_id"
+                          readOnly
+                          className="bg-slate-100"
+                          value={(() => {
+                            const inst = institutions.find((row) => row.id === watchedValues.institution_id);
+                            return inst ? `${inst.code} — ${inst.name}` : 'Your institution';
+                          })()}
+                        />
+                        <p className="text-xs text-slate-500">Set by the institution where your account was created.</p>
+                      </>
+                    ) : editingCompleted ? (
                       <Input id="institution_id" readOnly value={institutions.find((row) => row.id === watchedValues.institution_id)?.name ?? 'Original campus'} />
                     ) : institutions.length > 0 ? (
                       <select
@@ -1272,20 +1305,34 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
                   </div>
 
                   <div className="space-y-1.5 sm:col-span-2">
-                    <Label htmlFor="scholarship_package">8. Scholarship Package (TWSP, PESFA, STEP, others)</Label>
-                    <Input
-                      id="scholarship_package"
-                      readOnly={!isStaff}
-                      aria-readonly={!isStaff}
-                      className={!isStaff ? 'bg-slate-100' : undefined}
-                      placeholder={isStaff ? 'e.g., STEP, TWSP, PESFA, or Walk-in' : 'Set by the Registrar'}
-                      {...form.register('scholarship_package')}
-                    />
-                    {!isStaff && (
-                      <p className="text-xs text-slate-500">
-                        The Registrar sets and approves your scholarship package. You do not need to fill this in. If it does not match your scholarship, your registration is returned with a short message.
-                      </p>
+                    <Label htmlFor="scholarship_package">8. Scholarship Package</Label>
+                    {campusPackages.length > 0 ? (
+                      <select
+                        id="scholarship_package"
+                        className="flex h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                        {...form.register('scholarship_package')}
+                      >
+                        <option value="">-- Select your scholarship package --</option>
+                        {campusPackages.map((pkg) => (
+                          <option key={pkg.id} value={pkg.name}>
+                            {pkg.name}
+                            {pkg.description ? ` — ${pkg.description}` : ''}
+                          </option>
+                        ))}
+                        {watchedValues.scholarship_package && !campusPackages.some((pkg) => pkg.name === watchedValues.scholarship_package) && (
+                          <option value={watchedValues.scholarship_package}>{watchedValues.scholarship_package}</option>
+                        )}
+                      </select>
+                    ) : (
+                      <Input
+                        id="scholarship_package"
+                        placeholder="e.g., STEP, TWSP, PESFA"
+                        {...form.register('scholarship_package')}
+                      />
                     )}
+                    <p className="text-xs text-slate-500">
+                      Only the packages your institution offers are listed. If you are not sure, leave it empty; the Registrar can set it for you.
+                    </p>
                   </div>
 
                   <div className="space-y-1.5">

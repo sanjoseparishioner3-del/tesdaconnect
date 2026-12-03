@@ -13,7 +13,7 @@ const ROLE_GUIDE_SECTIONS: Array<{
     role: 'system_administrator',
     summary: 'Cross-campus oversight across BST and MIF, scheduling control, trainee record/document management, announcements, and security auditing.',
     responsibilities: [
-      'Manage Training Schedules & Batches (campus-scoped), publish announcements to Scholars/Students, Registrar, and Focal Person, and review Trainee Records & all 8 Documentary Requirements.',
+      'Manage Training Schedules & Batches (campus-scoped), publish announcements to Trainees, Registrar, and Focal Person, and review Trainee Records & all 8 Documentary Requirements.',
       'Encode TESDA Main ULI numbers for trainees ONLY AFTER enrollment status is confirmed.',
       'Monitor Progress & Achievement Charts read-only (managed strictly by the Focal Person) and assign user roles/account statuses.',
     ],
@@ -22,7 +22,7 @@ const ROLE_GUIDE_SECTIONS: Array<{
     role: 'institutional_administrator',
     summary: 'Campus-level supervision scoped to assigned institutions across scheduling, trainee records, and campus announcements.',
     responsibilities: [
-      'Create and update Training Schedules & Batches, publish announcements to Scholars/Students, Registrar, and Focal Person, and view/edit confirmed trainee records & documents.',
+      'Create and update Training Schedules & Batches, publish announcements to Trainees, Registrar, and Focal Person, and view/edit confirmed trainee records & documents.',
       'Encode TESDA Main ULI numbers strictly after enrollment confirmation and monitor Progress & Achievement Charts read-only.',
     ],
   },
@@ -32,7 +32,7 @@ const ROLE_GUIDE_SECTIONS: Array<{
     responsibilities: [
       'Process MIS 03-01 (ver. 2021) Registration Intakes (with filled and blank printable/PDF generation), review all 8 required student documents, and return incomplete filings with clear remarks.',
       'Verify 100% completeness, check potential duplicate profiles manually, confirm Scholar IDs, and encode TESDA Main ULI strictly after enrollment confirmation.',
-      'Publish announcements targeted ONLY to Focal Persons and Scholars/Students, and manage batch creation and view campus schedules.',
+      'Publish announcements targeted ONLY to Focal Persons and Trainees, and manage batch creation and view campus schedules.',
     ],
   },
   {

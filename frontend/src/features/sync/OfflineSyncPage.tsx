@@ -198,7 +198,7 @@ export function OfflineSyncPage() {
   });
   const pagedHistory = history.slice(historyPagination.startIndex, historyPagination.endIndex);
 
-  // Scholars and applicants get a simple, plain-English view. Staff keep the detailed one below.
+  // Trainees and applicants get a simple, plain-English view. Staff keep the detailed one below.
   if (profile?.role === 'scholar' || profile?.role === 'applicant') {
     return (
       <ScholarSyncView

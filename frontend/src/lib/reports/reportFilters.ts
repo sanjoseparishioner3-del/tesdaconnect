@@ -8,9 +8,9 @@ export function isScholarStatus(status: string): boolean {
 }
 
 export const SCHOLAR_FILTER_LABEL: Record<ScholarFilter, string> = {
-  all: 'Scholars and applicants',
-  scholars: 'Scholars only (confirmed)',
-  not_scholars: 'Not yet scholars',
+  all: 'Trainees and applicants',
+  scholars: 'Enrolled trainees only (confirmed)',
+  not_scholars: 'Not yet enrolled',
 };
 
 export function uniqueCourses(rows: TraineeSummaryRow[]): string[] {

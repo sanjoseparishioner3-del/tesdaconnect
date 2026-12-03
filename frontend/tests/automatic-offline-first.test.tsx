@@ -124,7 +124,7 @@ describe('Automatic Role-Based Offline-First Architecture', () => {
     expect(useAuthStore.getState().offlineOptIn).toBe(true);
 
     render(
-      <MemoryRouter initialEntries={['/login']}>
+      <MemoryRouter initialEntries={['/login?campus=MIF&role=registrar']}>
         <LoginPage />
       </MemoryRouter>,
     );

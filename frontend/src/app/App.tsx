@@ -54,6 +54,7 @@ const TrainingSchedulesPage = lazyPage(() => import('@/features/schedules/Traini
 const OfflineSyncPage = lazyPage(() => import('@/features/sync/OfflineSyncPage'), 'OfflineSyncPage');
 const AdminUsersPage = lazyPage(() => import('@/features/admin/AdminOversightPages'), 'AdminUsersPage');
 const TesdaOverviewPage = lazyPage(() => import('@/features/tesda/TesdaOverviewPage'), 'TesdaOverviewPage');
+const ScholarshipPackagesPage = lazyPage(() => import('@/features/scholarships/ScholarshipPackagesPage'), 'ScholarshipPackagesPage');
 const BatchManagementPage = lazyPage(() => import('@/features/batches/BatchManagementPage'), 'BatchManagementPage');
 const InstitutionsAdminPage = lazyPage(() => import('@/features/admin/AdminOversightPages'), 'InstitutionsAdminPage');
 const SecurityAuditLogsPage = lazyPage(() => import('@/features/admin/AdminOversightPages'), 'SecurityAuditLogsPage');
@@ -340,6 +341,7 @@ export function App() {
 
                 <Route element={<RoleRoute allowedRoles={['system_administrator', 'institutional_administrator', 'registrar']} />}>
                   <Route path="/batches" element={<BatchManagementPage />} />
+                  <Route path="/scholarships" element={<ScholarshipPackagesPage />} />
                   <Route path="/enrollments" element={<EnrollmentReviewPage />} />
                   <Route path="/trainees" element={<TraineeRecordsPage />} />
                 </Route>
@@ -364,7 +366,7 @@ export function App() {
                   <Route path="/learner" element={<LearnerPortalPage />} />
                 </Route>
 
-                <Route element={<RoleRoute allowedRoles={['system_administrator', 'institutional_administrator', 'registrar']} />}>
+                <Route element={<RoleRoute allowedRoles={['system_administrator']} />}>
                   <Route path="/admin/institutions" element={<InstitutionsAdminPage />} />
                 </Route>
 

@@ -22,6 +22,7 @@ import { parseConfirmError } from '@/features/batches/batchRules';
 import { QuotaStatusPanel } from '@/features/records/QuotaStatusPanel';
 import { isConfirmBlocked } from '@/features/records/quotaStatus';
 import { useCampusQuotas } from '@/features/records/useCampusQuotas';
+import { TraineesByBatchCard } from '@/features/records/TraineesByBatchCard';
 import { StudentDossierDrawer, type FullTraineeRecordRow } from '@/features/records/StudentDossierDrawer';
 import { isSupabaseConfigured } from '@/lib/env';
 import { downloadMis0301Pdf } from '@/lib/forms/generateMis0301Pdf';
@@ -855,6 +856,7 @@ export function TraineeRecordsPage() {
 
       {tab === 'directory' && (
         <>
+          <TraineesByBatchCard />
           <Card>
             <CardContent className="flex flex-wrap items-center gap-3 p-4">
               <div className="relative min-w-[240px] flex-1">

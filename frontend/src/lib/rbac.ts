@@ -163,6 +163,13 @@ export const FLAT_SIDEBAR_ITEMS: NavItemConfig[] = [
     icon: 'FolderKanban',
   },
   {
+    label: 'Scholarship Packages',
+    to: '/scholarships',
+    section: 'records',
+    roles: ['registrar', 'institutional_administrator', 'system_administrator'],
+    icon: 'GraduationCap',
+  },
+  {
     label: 'Enrollment Review',
     to: '/enrollments',
     section: 'records',
@@ -187,7 +194,7 @@ export const FLAT_SIDEBAR_ITEMS: NavItemConfig[] = [
     label: 'Institutions & Quotas',
     to: '/admin/institutions',
     section: 'administration',
-    roles: ['system_administrator', 'institutional_administrator', 'registrar'],
+    roles: ['system_administrator'],
     icon: 'Building2',
   },
   {
@@ -231,7 +238,8 @@ export const ROUTE_ALLOWED_ROLES: Record<string, readonly AppRole[]> = {
   '/courses': ['system_administrator', 'institutional_administrator', 'focal_person', 'trainer', 'scholar'],
   '/reports': ['system_administrator', 'institutional_administrator', 'registrar', 'focal_person'],
   '/learner': ['applicant', 'scholar'],
-  '/admin/institutions': ['system_administrator', 'institutional_administrator', 'registrar'],
+  '/admin/institutions': ['system_administrator'],
+  '/scholarships': ['system_administrator', 'institutional_administrator', 'registrar'],
   '/admin/users': ['system_administrator', 'institutional_administrator'],
   '/admin/audit': ['system_administrator', 'institutional_administrator'],
 };
