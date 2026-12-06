@@ -886,11 +886,18 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
       </div>
 
       {step === 4 ? (
-        <Mis0301FormPreview
-          values={watchedValues}
-          mode={previewMode}
-          onModeChange={setPreviewMode}
-        />
+        <div className="space-y-4">
+          <Mis0301FormPreview
+            values={watchedValues}
+            mode={previewMode}
+            onModeChange={setPreviewMode}
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setStep(3)}>
+              Back to Course Section
+            </Button>
+          </div>
+        </div>
       ) : (
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6" noValidate>
           <Card>
@@ -983,6 +990,7 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
                   <div className="space-y-1.5">
                     <Label htmlFor="last_name">2.1 Last Name</Label>
                     <Input id="last_name" {...form.register('last_name')} />
+                    <p className="text-xs text-slate-500">If you have no last name, type a dot (.).</p>
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="first_name">First Name</Label>
@@ -1403,7 +1411,7 @@ export function RegistrationIntakeWorkspace({ embedded = false }: { embedded?: b
               <Button type="button" variant="outline" size="sm" onClick={() => void handleSaveDraftLocally()}>
                 <Save className="h-4 w-4" /> Save Draft
               </Button>
-              {step === 4 && (
+              {step === 3 && (
               <Button type="submit" variant="secondary" size="sm" disabled={form.formState.isSubmitting || cancelling || applicationStatus === 'completed'}>
                 <Send className="h-4 w-4" /> {form.formState.isSubmitting ? 'Saving...' : isOnline ? (editingCompleted ? 'Update Course Record' : 'Submit Registration') : 'Save & Queue Upload'}
               </Button>

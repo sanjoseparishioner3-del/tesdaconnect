@@ -265,8 +265,18 @@ export function LoginPage() {
       await finalizeSessionAndRedirect(completion, chosenCampus.institutionId);
       return;
     }
-    if (loginChoice.campus && completion.profile.role !== 'system_administrator' && completion.profile.institutions.length > 0) {
-      toast.info(`This account belongs to ${completion.profile.institutions.map((i) => i.code).join(', ')}, not ${loginChoice.campus}.`);
+    if (loginChoice.campus && completion.profile.role !== 'system_administrator') {
+      const client = getSupabaseClient();
+      if (client && !completion.isOfflineSession) {
+        await client.auth.signOut().catch(() => undefined);
+      }
+      const registeredCampuses = completion.profile.institutions.map((i) => i.code).join(', ');
+      setAuthError(
+        registeredCampuses
+          ? `This account belongs to ${registeredCampuses}, not ${loginChoice.campus}. Sign in under ${registeredCampuses}.`
+          : `This account is not registered under ${loginChoice.campus}. Contact your administrator.`,
+      );
+      return;
     }
     if (completion.profile.institutions.length > 1) {
       setPendingWorkspace(completion);

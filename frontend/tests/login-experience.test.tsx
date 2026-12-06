@@ -501,7 +501,7 @@ describe('Unified TCTESDAConnect Login Experience & Role-Based Security', () => 
       error: { message: 'Service Unavailable', status: 503 },
     });
 
-    renderLoginRoutes();
+    renderLoginRoutes(['/login?campus=BST&role=trainee']);
     await user.type(screen.getByLabelText(/Email Address/i), cachedProfile.email);
     await user.type(screen.getByLabelText(/^Password$/i), 'FieldPass!1');
     await user.click(screen.getByRole('button', { name: /^Sign In$/i }));
@@ -535,7 +535,7 @@ describe('Unified TCTESDAConnect Login Experience & Role-Based Security', () => 
       error: { message: 'TimeoutError: Request timed out (slow or lost connection).' },
     });
 
-    renderLoginRoutes();
+    renderLoginRoutes(['/login?campus=BST&role=trainee']);
     await user.type(screen.getByLabelText(/Email Address/i), cachedProfile.email);
     await user.type(screen.getByLabelText(/^Password$/i), 'SlowPass!2026');
     await user.click(screen.getByRole('button', { name: /^Sign In$/i }));
@@ -545,6 +545,54 @@ describe('Unified TCTESDAConnect Login Experience & Role-Based Security', () => 
     });
     expect(useAuthStore.getState().isOfflineSession).toBe(true);
     expect(await offlineDb.offlineVault.get(cachedProfile.email)).toBeDefined();
+  });
+
+  it('refuses sign-in and signs out when a non-sysadmin account signs into a different institution', async () => {
+    const user = userEvent.setup();
+    mockSignInWithPassword.mockResolvedValueOnce({
+      data: { user: { id: 'uid-bst-staff' } },
+      error: null,
+    });
+    mockProfileMaybeSingle.mockResolvedValueOnce({
+      data: {
+        id: 'uid-bst-staff',
+        email: 'registrar@bst.tesda.ph',
+        full_name: 'BST Registrar',
+        username: 'bst_registrar',
+        role: 'registrar',
+        account_status: 'active',
+        force_password_change: false,
+        password_expires_at: null,
+        password_expiry_exempt: true,
+        last_login_at: null,
+      },
+      error: null,
+    });
+    mockInstitutionReturns.mockResolvedValueOnce({
+      data: [
+        {
+          institution_id: 'inst-bst',
+          is_primary: true,
+          institutions: { id: 'inst-bst', code: 'BST', name: 'Balli School of Technology' },
+        },
+      ],
+      error: null,
+    });
+
+    // User selected MIF on login, but account belongs to BST
+    renderLoginRoutes(['/login?campus=MIF&role=registrar']);
+    await user.type(screen.getByLabelText(/Email Address/i), 'registrar@bst.tesda.ph');
+    await user.type(screen.getByLabelText(/^Password$/i), 'StrongPass!123');
+    await user.click(screen.getByRole('button', { name: /^Sign In$/i }));
+
+    await waitFor(
+      () => {
+        expect(mockSignOut).toHaveBeenCalled();
+        expect(screen.getByRole('alert')).toHaveTextContent(/belongs to BST, not MIF/i);
+      },
+      { timeout: 6000 },
+    );
+    expect(useAuthStore.getState().profile).toBeNull();
   });
 
   it('supports live Supabase Forgot Password flow and blocks recovery when offline', async () => {

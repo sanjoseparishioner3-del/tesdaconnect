@@ -144,7 +144,7 @@ export const mis0301Schema = z.object({
   id_picture_url: z.string().optional().default(''),
 
   // Section 2: Learner/Manpower Profile
-  last_name: z.string().min(2, 'Last name is required.'),
+  last_name: z.string().trim().min(1, 'Last name is required. If you have no last name, type a dot (.).'),
   first_name: z.string().min(2, 'First name is required.'),
   middle_name: z.string().optional().default(''),
   extension_name: z.string().optional().default(''),

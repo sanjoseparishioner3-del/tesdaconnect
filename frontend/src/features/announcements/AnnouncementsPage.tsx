@@ -1,11 +1,12 @@
 import React from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { CalendarDays, CloudOff, Download, Eye, Megaphone, Paperclip, Send } from 'lucide-react';
+import { CalendarDays, CloudOff, Download, Eye, Megaphone, Paperclip, Pencil, Send, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { AppDialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Pagination, usePagination } from '@/components/ui/pagination';
@@ -14,6 +15,10 @@ import {
   expandAndSanitizeTargetRoles,
   formatTargetRolesSummary,
   getAllowedAnnouncementTargetsForRole,
+  getAnnouncementTypeTheme,
+  isUserAllowedToViewAnnouncement,
+  targetRolesToSelectableGroups,
+  type AnnouncementType,
   type SelectableTargetGroup,
 } from '@/lib/announcements/audienceRules';
 import { offlineDb } from '@/lib/db/dexie';
@@ -24,12 +29,14 @@ import { refreshReactiveQueueCounts } from '@/lib/sync/connectivityMonitor';
 import { isNetworkOrServerOutage } from '@/features/auth/authErrors';
 import { enqueueAnnouncementForPublish, listPendingAnnouncementPublishes } from '@/lib/announcements/offlinePublish';
 import { generateStableId } from '@/lib/sync/syncEngine';
-import { formatShortDateTime } from '@/lib/utils';
+import { cn, formatShortDateTime } from '@/lib/utils';
 import { useAuthStore } from '@/stores/authStore';
 import { useConnectivityStore } from '@/stores/connectivityStore';
 
 interface LiveAnnouncementRow {
   id: string;
+  institution_id: string | null;
+  author_user_id: string | null;
   title: string;
   body: string;
   audience: string;
@@ -45,6 +52,24 @@ interface LiveAnnouncementRow {
   training_batches?: { code: string } | null;
 }
 
+interface BulletinView {
+  id: string;
+  institutionId: string | null;
+  authorUserId: string | null;
+  title: string;
+  body: string;
+  audience: string;
+  targetRoles: string[];
+  trainingBatchId: string | null;
+  audienceLabel: string;
+  announcementType: string;
+  eventDate: string | null;
+  eventTime: string | null;
+  isDraft: boolean;
+  attachmentPath: string | null;
+  attachmentName: string | null;
+}
+
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 function todayIso(now: Date = new Date()): string {
@@ -53,8 +78,9 @@ function todayIso(now: Date = new Date()): string {
 }
 
 /** A scheduled session or deadline needs a date, and no date may be in the past. */
-function scheduleDateProblem(type: string, date: string): string | null {
+function scheduleDateProblem(type: string, date: string, allowExistingDate?: string | null): string | null {
   if (!date) return type === 'general' ? null : 'Choose the schedule date.';
+  if (allowExistingDate && date === allowExistingDate) return null;
   if (date < todayIso()) return 'The schedule date cannot be in the past.';
   return null;
 }
@@ -65,6 +91,11 @@ export function AnnouncementsPage() {
   const { isOnline, lastSyncedAt } = useConnectivityStore();
   const queryClient = useQueryClient();
   const userId = profile?.id ?? '';
+  const isSysAdmin = profile?.role === 'system_administrator';
+  const allowedInstitutionIds = React.useMemo(
+    () => new Set((profile?.institutions ?? []).map((i) => i.institutionId)),
+    [profile?.institutions],
+  );
 
   const allowedTargetOptions = React.useMemo(
     () => getAllowedAnnouncementTargetsForRole(profile?.role),
@@ -78,11 +109,20 @@ export function AnnouncementsPage() {
   const [selectedGroups, setSelectedGroups] = React.useState<SelectableTargetGroup[]>(() =>
     allowedTargetOptions.map((o) => o.id),
   );
-  const [announcementType, setAnnouncementType] = React.useState<'general' | 'schedule' | 'deadline'>('general');
+  const [announcementType, setAnnouncementType] = React.useState<AnnouncementType>('general');
   const [eventDate, setEventDate] = React.useState('');
   const [eventTime, setEventTime] = React.useState('');
   const [attachmentFile, setAttachmentFile] = React.useState<File | null>(null);
   const [saving, setSaving] = React.useState(false);
+
+  const [editing, setEditing] = React.useState<BulletinView | null>(null);
+  const [editTitle, setEditTitle] = React.useState('');
+  const [editBody, setEditBody] = React.useState('');
+  const [editType, setEditType] = React.useState<AnnouncementType>('general');
+  const [editDate, setEditDate] = React.useState('');
+  const [editTime, setEditTime] = React.useState('');
+  const [editGroups, setEditGroups] = React.useState<SelectableTargetGroup[]>([]);
+  const [deleting, setDeleting] = React.useState<BulletinView | null>(null);
 
   React.useEffect(() => {
     setSelectedGroups(allowedTargetOptions.map((o) => o.id));
@@ -105,7 +145,7 @@ export function AnnouncementsPage() {
     },
   });
   const batchOptions = (batchesQuery.data ?? []).filter((batch) =>
-    profile?.role === 'system_administrator' || profile?.institutions.some((campus) => campus.institutionId === batch.institution_id));
+    isSysAdmin || allowedInstitutionIds.has(batch.institution_id));
   const selectedBatch = batchOptions.find((batch) => batch.id === batchId);
 
   const liveQuery = useQuery<LiveAnnouncementRow[]>({
@@ -117,7 +157,7 @@ export function AnnouncementsPage() {
       if (!client) return [];
       const { data, error } = await client
         .from('announcements')
-        .select('id, title, body, audience, target_roles, announcement_type, event_date, event_time, is_draft, published_at, attachment_path, attachment_name, training_batch_id, training_batches(code)')
+        .select('id, institution_id, author_user_id, title, body, audience, target_roles, announcement_type, event_date, event_time, is_draft, published_at, attachment_path, attachment_name, training_batch_id, training_batches(code)')
         .is('archived_at', null)
         .order('created_at', { ascending: false })
         .limit(50)
@@ -154,6 +194,115 @@ export function AnnouncementsPage() {
       prev.includes(groupId) ? prev.filter((g) => g !== groupId) : [...prev, groupId],
     );
   }
+
+  function toggleEditTargetGroup(groupId: SelectableTargetGroup) {
+    setEditGroups((prev) =>
+      prev.includes(groupId) ? prev.filter((g) => g !== groupId) : [...prev, groupId],
+    );
+  }
+
+  function openEditDialog(bulletin: BulletinView) {
+    setEditing(bulletin);
+    setEditTitle(bulletin.title);
+    setEditBody(bulletin.body);
+    setEditType(
+      bulletin.announcementType === 'schedule' || bulletin.announcementType === 'deadline'
+        ? bulletin.announcementType
+        : 'general',
+    );
+    setEditDate(bulletin.eventDate ?? '');
+    setEditTime(bulletin.eventTime ?? '');
+    const fromRoles = targetRolesToSelectableGroups(bulletin.targetRoles);
+    const allowedSet = new Set(allowedTargetOptions.map((o) => o.id));
+    const cleaned = fromRoles.filter((g) => allowedSet.has(g));
+    setEditGroups(cleaned.length > 0 ? cleaned : allowedTargetOptions.map((o) => o.id));
+  }
+
+  function canManageBulletin(bulletin: BulletinView): boolean {
+    if (!isOnline || !isSupabaseConfigured || !canPublish) return false;
+    if (isSysAdmin) return true;
+    if (profile?.role === 'institutional_administrator') {
+      return !bulletin.institutionId || allowedInstitutionIds.has(bulletin.institutionId);
+    }
+    if (profile?.role === 'registrar') {
+      return bulletin.authorUserId === userId;
+    }
+    return false;
+  }
+
+  const editMutation = useMutation({
+    mutationFn: async () => {
+      const client = getSupabaseClient();
+      if (!client || !editing || !canManageBulletin(editing)) {
+        throw new Error('You do not have permission to edit this announcement.');
+      }
+      if (editTitle.trim().length < 3 || editBody.trim().length < 5) {
+        throw new Error('Provide a headline and announcement body.');
+      }
+      const dateProblem = scheduleDateProblem(editType, editDate, editing.eventDate);
+      if (dateProblem) {
+        throw new Error(dateProblem);
+      }
+      if (!editing.trainingBatchId && editGroups.length === 0) {
+        throw new Error('Select at least one allowed recipient role.');
+      }
+      const { targetRoles, legacyAudience } = expandAndSanitizeTargetRoles(
+        profile?.role,
+        editing.trainingBatchId ? ['scholars'] : editGroups,
+      );
+      if (targetRoles.length === 0) {
+        throw new Error('Target audience is empty or not permitted for your role.');
+      }
+
+      const { error } = await client
+        .from('announcements')
+        .update({
+          title: editTitle.trim(),
+          body: editBody.trim(),
+          announcement_type: editType,
+          event_date: editDate || null,
+          event_time: editTime.trim() || null,
+          audience: legacyAudience,
+          target_roles: targetRoles,
+        })
+        .eq('id', editing.id);
+
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: async () => {
+      toast.success('Announcement updated.');
+      setEditing(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['live-announcements'] }),
+        queryClient.invalidateQueries({ queryKey: ['scheduled-announcements'] }),
+      ]);
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (bulletin: BulletinView) => {
+      const client = getSupabaseClient();
+      if (!client || !canManageBulletin(bulletin)) {
+        throw new Error('You do not have permission to delete this announcement.');
+      }
+      const { error } = await client.from('announcements').delete().eq('id', bulletin.id);
+      if (error) throw new Error(error.message);
+      if (bulletin.attachmentPath) {
+        await client.storage.from('announcement-attachments').remove([bulletin.attachmentPath]).catch(() => undefined);
+      }
+      await offlineDb.cachedAnnouncements.delete(bulletin.id).catch(() => undefined);
+    },
+    onSuccess: async () => {
+      toast.success('Announcement deleted.');
+      setDeleting(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['live-announcements'] }),
+        queryClient.invalidateQueries({ queryKey: ['scheduled-announcements'] }),
+      ]);
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
 
   async function handleSaveAnnouncement(e: React.FormEvent) {
     e.preventDefault();
@@ -194,9 +343,6 @@ export function AnnouncementsPage() {
       const client = getSupabaseClient();
 
       if (attachmentFile) {
-        // Announcements with a file go through the local-first upload queue: the file is saved on
-        // this device, uploaded in the background (or when back online) and the announcement is
-        // published only after the file is in Storage.
         const prefix = instId ?? 'global';
         await saveStaffUpload({
           userId,
@@ -257,7 +403,6 @@ export function AnnouncementsPage() {
           published_at: nowIso,
         });
         if (insertErr) {
-          // Connection dropped mid-publish: queue it like an offline announcement instead of losing it.
           if (isNetworkOrServerOutage(insertErr)) {
             await enqueueAnnouncementForPublish({
               userId,
@@ -282,7 +427,10 @@ export function AnnouncementsPage() {
         } else {
           toast.success('Published announcement cleanly.');
         }
-        await queryClient.invalidateQueries({ queryKey: ['live-announcements'] });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['live-announcements'] }),
+          queryClient.invalidateQueries({ queryKey: ['scheduled-announcements'] }),
+        ]);
       } else {
         await enqueueAnnouncementForPublish({
           userId,
@@ -327,32 +475,56 @@ export function AnnouncementsPage() {
     window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
   }
 
-  const displayedBulletins =
-    isOnline && liveQuery.data !== undefined
-      ? liveQuery.data.map((a) => ({
-          id: a.id,
-          title: a.title,
-          body: a.body,
-          audienceLabel: a.training_batch_id ? a.training_batches?.code ?? 'Assigned batch' : formatTargetRolesSummary(a.target_roles, a.audience),
-          announcementType: a.announcement_type ?? 'general',
-          eventDate: a.event_date ?? null,
-          eventTime: a.event_time ?? null,
-          isDraft: a.is_draft,
-          attachmentPath: a.attachment_path,
-          attachmentName: a.attachment_name,
-        }))
-      : cachedBulletins.map((b) => ({
-          id: b.id,
-          title: b.title,
-          body: b.body,
-          audienceLabel: formatTargetRolesSummary(b.targetRoles, b.audience),
-          announcementType: b.announcementType ?? 'general',
-          eventDate: b.eventDate ?? null,
-          eventTime: b.eventTime ?? null,
-          isDraft: false,
-          attachmentPath: null as string | null,
-          attachmentName: null as string | null,
-        }));
+  const displayedBulletins: BulletinView[] = React.useMemo(() => {
+    const raw: BulletinView[] =
+      isOnline && liveQuery.data !== undefined
+        ? liveQuery.data.map((a) => ({
+            id: a.id,
+            institutionId: a.institution_id,
+            authorUserId: a.author_user_id,
+            title: a.title,
+            body: a.body,
+            audience: a.audience,
+            targetRoles: a.target_roles ?? [],
+            trainingBatchId: a.training_batch_id,
+            audienceLabel: a.training_batch_id ? a.training_batches?.code ?? 'Assigned batch' : formatTargetRolesSummary(a.target_roles, a.audience),
+            announcementType: a.announcement_type ?? 'general',
+            eventDate: a.event_date ?? null,
+            eventTime: a.event_time ?? null,
+            isDraft: a.is_draft,
+            attachmentPath: a.attachment_path,
+            attachmentName: a.attachment_name,
+          }))
+        : cachedBulletins.map((b) => ({
+            id: b.id,
+            institutionId: b.institutionId,
+            authorUserId: null,
+            title: b.title,
+            body: b.body,
+            audience: b.audience,
+            targetRoles: b.targetRoles ?? [],
+            trainingBatchId: null,
+            audienceLabel: formatTargetRolesSummary(b.targetRoles, b.audience),
+            announcementType: b.announcementType ?? 'general',
+            eventDate: b.eventDate ?? null,
+            eventTime: b.eventTime ?? null,
+            isDraft: false,
+            attachmentPath: null,
+            attachmentName: null,
+          }));
+
+    return raw.filter((item) => {
+      if (!isSysAdmin && item.institutionId && allowedInstitutionIds.size > 0 && !allowedInstitutionIds.has(item.institutionId)) {
+        return false;
+      }
+      return isUserAllowedToViewAnnouncement({
+        role: profile?.role,
+        userId,
+        authorUserId: item.authorUserId,
+        targetRoles: item.targetRoles,
+      });
+    });
+  }, [isOnline, liveQuery.data, cachedBulletins, isSysAdmin, allowedInstitutionIds, profile?.role, userId]);
 
   const bulletinsPagination = usePagination({
     totalRecords: displayedBulletins.length,
@@ -370,9 +542,9 @@ export function AnnouncementsPage() {
           </h1>
           <p className="hidden text-sm text-slate-500 sm:block">
             {profile?.role === 'registrar'
-              ? 'Registrars may announce exclusively to Focal Persons and Trainees.'
+              ? 'Registrars may announce exclusively to Focal Persons, Trainers, and Trainees.'
               : canPublish
-                ? 'Administrators may announce to Trainees, Registrar, and Focal Person. Schedule notices appear on the Calendar.'
+                ? 'Administrators may announce to Trainees, Registrar, Focal Person, and Trainer. Only checked recipient roles receive each bulletin.'
                 : 'View-only campus announcements and schedule notices from Administrators and Registrars (viewable offline once synced).'}
           </p>
         </div>
@@ -391,7 +563,7 @@ export function AnnouncementsPage() {
       {!canPublish && (
         <div className="hidden items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 md:flex">
           <Eye className="h-4 w-4 text-slate-600" />
-          View-only bulletin access: Focal Persons and Trainees receive and review announcements published by Administrators and Registrars.
+          View-only bulletin access: you only see announcements where your role is included in the selected recipients.
         </div>
       )}
 
@@ -401,9 +573,9 @@ export function AnnouncementsPage() {
             <CardTitle>Compose Announcement</CardTitle>
             <CardDescription>
               {profile?.role === 'registrar'
-                ? 'Allowed targets for Registrar: Focal Person and Trainees only.'
-                : 'Allowed targets for Admin: Trainees, Registrar, and Focal Person.'}{' '}
-              Add an optional Event Date to display this announcement in Student &amp; Staff Schedules Calendar.
+                ? 'Allowed targets for Registrar: Focal Person, Trainer, and Trainees only.'
+                : 'Allowed targets for Admin: Trainees, Registrar, Focal Person, and Trainer.'}{' '}
+              Only checked recipient roles can see this bulletin. Add an optional Event Date to display it in the Schedules Calendar.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -423,12 +595,12 @@ export function AnnouncementsPage() {
                   <select
                     id="ann_type"
                     value={announcementType}
-                    onChange={(e) => setAnnouncementType(e.target.value as 'general' | 'schedule' | 'deadline')}
+                    onChange={(e) => setAnnouncementType(e.target.value as AnnouncementType)}
                     className="flex h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
                   >
-                    <option value="general">General Bulletin</option>
-                    <option value="schedule">Scheduled Session / Event</option>
-                    <option value="deadline">Requirement / Filing Deadline</option>
+                    <option value="general">General Bulletin (Green)</option>
+                    <option value="schedule">Scheduled Session / Event (Blue)</option>
+                    <option value="deadline">Requirement / Filing Deadline (Orange)</option>
                   </select>
                 </div>
                 <div className="space-y-1.5">
@@ -544,8 +716,13 @@ export function AnnouncementsPage() {
       )}
 
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle>Bulletins ({displayedBulletins.length})</CardTitle>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
+            <span className="rounded-full border border-emerald-300 bg-emerald-100 px-2.5 py-0.5 text-emerald-900">General Bulletin</span>
+            <span className="rounded-full border border-blue-300 bg-blue-100 px-2.5 py-0.5 text-blue-900">Scheduled Event</span>
+            <span className="rounded-full border border-orange-300 bg-orange-100 px-2.5 py-0.5 text-orange-900">Deadline</span>
+          </div>
         </CardHeader>
         <CardContent>
           {displayedBulletins.length === 0 ? (
@@ -555,29 +732,53 @@ export function AnnouncementsPage() {
           ) : (
             <>
               <div className="space-y-3">
-                {pagedBulletins.map((b) => (
-                  <div key={b.id} className="rounded-lg border border-slate-200 p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-semibold text-slate-900">{b.title}</p>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {b.isDraft && <Badge variant="warning">Draft</Badge>}
-                        {b.eventDate && (
-                          <Badge variant="info">
-                            <CalendarDays className="h-3 w-3" /> {b.eventDate} {b.eventTime ? `· ${b.eventTime}` : ''}
-                          </Badge>
+                {pagedBulletins.map((b) => {
+                  const theme = getAnnouncementTypeTheme(b.announcementType);
+                  const editable = canManageBulletin(b);
+                  return (
+                    <div key={b.id} className={cn('rounded-lg border p-4', theme.cardClass)}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-semibold text-slate-900">{b.title}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {b.isDraft && <Badge variant="warning">Draft</Badge>}
+                          {b.eventDate && (
+                            <Badge variant="info">
+                              <CalendarDays className="h-3 w-3" /> {b.eventDate} {b.eventTime ? `· ${b.eventTime}` : ''}
+                            </Badge>
+                          )}
+                          <span className={cn('inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold', theme.badgeClass)}>
+                            {theme.label}
+                          </span>
+                          <Badge variant="secondary">{b.audienceLabel}</Badge>
+                        </div>
+                      </div>
+                      <p className="mt-1.5 text-sm text-slate-700">{b.body}</p>
+                      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                        {b.attachmentPath && isOnline && (
+                          <Button type="button" size="sm" variant="outline" onClick={() => void handleDownloadAttachment(b.attachmentPath!)}>
+                            <Download className="h-3.5 w-3.5" /> {b.attachmentName ?? 'Download Attachment'}
+                          </Button>
                         )}
-                        <Badge variant="outline" className="capitalize">{b.announcementType}</Badge>
-                        <Badge variant="secondary">{b.audienceLabel}</Badge>
+                        {editable && (
+                          <>
+                            <Button type="button" size="sm" variant="outline" onClick={() => openEditDialog(b)}>
+                              <Pencil className="h-3.5 w-3.5" /> Edit
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="text-red-700 hover:bg-red-50 hover:text-red-800"
+                              onClick={() => setDeleting(b)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" /> Delete
+                            </Button>
+                          </>
+                        )}
                       </div>
                     </div>
-                    <p className="mt-1.5 text-sm text-slate-600">{b.body}</p>
-                    {b.attachmentPath && isOnline && (
-                      <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => void handleDownloadAttachment(b.attachmentPath!)}>
-                        <Download className="h-3.5 w-3.5" /> {b.attachmentName ?? 'Download Attachment'}
-                      </Button>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               <div className="mt-4 border-t border-slate-100 pt-4">
@@ -594,6 +795,107 @@ export function AnnouncementsPage() {
           )}
         </CardContent>
       </Card>
+
+      <AppDialog
+        open={Boolean(editing)}
+        onOpenChange={(open) => !editMutation.isPending && !open && setEditing(null)}
+        title="Edit Announcement"
+        description="Update headline, announcement type, schedule, recipients, or details."
+        footer={
+          <>
+            <Button type="button" variant="outline" onClick={() => setEditing(null)} disabled={editMutation.isPending}>
+              Cancel
+            </Button>
+            <Button type="button" variant="secondary" onClick={() => editMutation.mutate()} disabled={editMutation.isPending}>
+              {editMutation.isPending ? 'Saving…' : 'Save Changes'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3.5">
+          <div className="space-y-1">
+            <Label htmlFor="edit_ann_title">Headline</Label>
+            <Input id="edit_ann_title" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label htmlFor="edit_ann_type">Announcement Type</Label>
+              <select
+                id="edit_ann_type"
+                value={editType}
+                onChange={(e) => setEditType(e.target.value as AnnouncementType)}
+                className="flex h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+              >
+                <option value="general">General Bulletin (Green)</option>
+                <option value="schedule">Scheduled Session / Event (Blue)</option>
+                <option value="deadline">Requirement / Filing Deadline (Orange)</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="edit_ann_date">Schedule Date {editType === 'general' ? '(optional)' : '(required)'}</Label>
+              <Input id="edit_ann_date" type="date" value={editDate} onChange={(e) => setEditDate(e.target.value)} />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="edit_ann_time">Event Time (optional)</Label>
+            <Input id="edit_ann_time" value={editTime} onChange={(e) => setEditTime(e.target.value)} placeholder="e.g., 08:30 AM - 11:30 AM" />
+          </div>
+          {editing?.trainingBatchId ? (
+            <p className="text-xs text-slate-600">Batch-scoped notice: recipients remain learners enrolled in this batch.</p>
+          ) : (
+            <div className="space-y-1.5">
+              <Label>Allowed Recipient Roles</Label>
+              <div className="flex flex-wrap gap-2">
+                {allowedTargetOptions.map((opt) => (
+                  <label
+                    key={opt.id}
+                    className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={editGroups.includes(opt.id)}
+                      onChange={() => toggleEditTargetGroup(opt.id)}
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="space-y-1">
+            <Label htmlFor="edit_ann_body">Message Body</Label>
+            <textarea
+              id="edit_ann_body"
+              rows={4}
+              value={editBody}
+              onChange={(e) => setEditBody(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white p-3 text-sm focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:outline-none"
+            />
+          </div>
+        </div>
+      </AppDialog>
+
+      <AppDialog
+        open={Boolean(deleting)}
+        onOpenChange={(open) => !deleteMutation.isPending && !open && setDeleting(null)}
+        title="Delete this announcement?"
+        description={deleting ? `"${deleting.title}" will be permanently removed for all recipients.` : undefined}
+        footer={
+          <>
+            <Button type="button" variant="outline" onClick={() => setDeleting(null)} disabled={deleteMutation.isPending}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deleteMutation.isPending}
+              onClick={() => deleting && deleteMutation.mutate(deleting)}
+            >
+              {deleteMutation.isPending ? 'Deleting…' : 'Delete Announcement'}
+            </Button>
+          </>
+        }
+      />
     </div>
   );
 }

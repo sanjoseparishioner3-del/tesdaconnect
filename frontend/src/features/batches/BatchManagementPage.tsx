@@ -81,6 +81,11 @@ export function BatchManagementPage() {
   const queryClient = useQueryClient();
   const enabled = isSupabaseConfigured && Boolean(profile?.id);
   const isAdmin = profile?.role === 'system_administrator' || profile?.role === 'institutional_administrator';
+  const isSysAdmin = profile?.role === 'system_administrator';
+  const allowedInstitutionIds = React.useMemo(
+    () => new Set((profile?.institutions ?? []).map((i) => i.institutionId)),
+    [profile?.institutions],
+  );
 
   const [createOpen, setCreateOpen] = React.useState(false);
   const [form, setForm] = React.useState(emptyForm());
@@ -150,8 +155,17 @@ export function BatchManagementPage() {
     },
   });
 
-  const batches = React.useMemo(() => batchesQuery.data ?? [], [batchesQuery.data]);
-  const courses = React.useMemo(() => coursesQuery.data ?? [], [coursesQuery.data]);
+  const batches = React.useMemo(() => {
+    const all = batchesQuery.data ?? [];
+    if (isSysAdmin) return all;
+    return all.filter((b) => allowedInstitutionIds.has(b.institution_id));
+  }, [batchesQuery.data, isSysAdmin, allowedInstitutionIds]);
+
+  const courses = React.useMemo(() => {
+    const all = coursesQuery.data ?? [];
+    if (isSysAdmin) return all;
+    return all.filter((c) => allowedInstitutionIds.has(c.institution_id));
+  }, [coursesQuery.data, isSysAdmin, allowedInstitutionIds]);
   const fill = fillQuery.data ?? {};
   const courseById = React.useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
   const campusById = React.useMemo(() => new Map((institutionsQuery.data ?? []).map((i) => [i.id, i])), [institutionsQuery.data]);

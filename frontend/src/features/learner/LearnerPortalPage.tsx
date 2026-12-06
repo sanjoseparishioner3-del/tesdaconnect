@@ -29,12 +29,13 @@ import { ScheduleAgenda, type AgendaBatch, type AgendaEvent } from '@/features/l
 import { LearnerDocumentsPanel } from '@/features/learner/documents/LearnerDocumentsPanel';
 import { useLearnerDocuments } from '@/features/learner/documents/learnerDocuments';
 import { DEFAULT_LEARNER_TAB, parseLearnerTab, type LearnerTab } from '@/features/learner/learnerTabs';
+import { getAnnouncementTypeTheme, isUserAllowedToViewAnnouncement } from '@/lib/announcements/audienceRules';
 import { offlineDb } from '@/lib/db/dexie';
 import { normalizeDocumentTypeKey } from '@/lib/documents/requiredDocuments';
 import { PHONE_MEDIA_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
 import { isSupabaseConfigured } from '@/lib/env';
 import { getSupabaseClient } from '@/lib/supabase';
-import { asText, formatShortDateTime } from '@/lib/utils';
+import { asText, cn, formatShortDateTime } from '@/lib/utils';
 import { useAuthStore } from '@/stores/authStore';
 import { useConnectivityStore } from '@/stores/connectivityStore';
 import { ROLE_LABELS } from '@/types/auth';
@@ -317,7 +318,7 @@ export function LearnerPortalPage() {
       if (!client) return [];
       const { data } = await client
         .from('announcements')
-        .select('id, title, body, announcement_type, event_date, event_time')
+        .select('id, institution_id, target_roles, title, body, announcement_type, event_date, event_time')
         .eq('is_draft', false)
         .is('archived_at', null)
         .order('created_at', { ascending: false })
@@ -325,6 +326,8 @@ export function LearnerPortalPage() {
         .returns<
           Array<{
             id: string;
+            institution_id: string | null;
+            target_roles?: string[];
             title: string;
             body: string;
             announcement_type: string;
@@ -332,7 +335,13 @@ export function LearnerPortalPage() {
             event_time: string | null;
           }>
         >();
-      return data ?? [];
+      return (data ?? []).filter((a) =>
+        isUserAllowedToViewAnnouncement({
+          role: profile?.role,
+          userId,
+          targetRoles: a.target_roles,
+        }),
+      );
     },
   });
 
@@ -378,25 +387,39 @@ export function LearnerPortalPage() {
       isOnline && liveScheduledAnnQuery.data !== undefined
         ? liveScheduledAnnQuery.data
             .filter((a) => Boolean(a.event_date))
-            .map((a) => ({
-              id: `ann-${a.id}`,
-              title: `[${a.announcement_type === 'deadline' ? 'Deadline' : 'Announcement'}] ${a.title}${a.event_time ? ` (${a.event_time})` : ''}`,
-              start: a.event_date ?? undefined,
-              backgroundColor: a.announcement_type === 'deadline' ? '#b45309' : '#0f766e',
-              borderColor: a.announcement_type === 'deadline' ? '#b45309' : '#0f766e',
-            }))
+            .map((a) => {
+              const theme = getAnnouncementTypeTheme(a.announcement_type);
+              return {
+                id: `ann-${a.id}`,
+                title: `[${theme.label}] ${a.title}${a.event_time ? ` (${a.event_time})` : ''}`,
+                start: a.event_date ?? undefined,
+                backgroundColor: theme.calendarColor,
+                borderColor: theme.calendarColor,
+              };
+            })
         : cachedAnnouncements
-            .filter((a) => Boolean(a.eventDate))
-            .map((a) => ({
-              id: `ann-${a.id}`,
-              title: `[${a.announcementType === 'deadline' ? 'Deadline' : 'Announcement'}] ${a.title}${a.eventTime ? ` (${a.eventTime})` : ''}`,
-              start: a.eventDate ?? undefined,
-              backgroundColor: a.announcementType === 'deadline' ? '#b45309' : '#0f766e',
-              borderColor: a.announcementType === 'deadline' ? '#b45309' : '#0f766e',
-            }));
+            .filter(
+              (a) =>
+                Boolean(a.eventDate) &&
+                isUserAllowedToViewAnnouncement({
+                  role: profile?.role,
+                  userId,
+                  targetRoles: a.targetRoles,
+                }),
+            )
+            .map((a) => {
+              const theme = getAnnouncementTypeTheme(a.announcementType);
+              return {
+                id: `ann-${a.id}`,
+                title: `[${theme.label}] ${a.title}${a.eventTime ? ` (${a.eventTime})` : ''}`,
+                start: a.eventDate ?? undefined,
+                backgroundColor: theme.calendarColor,
+                borderColor: theme.calendarColor,
+              };
+            });
 
     return [...batchItems, ...annItems];
-  }, [isOnline, liveBatchesQuery.data, cachedSchedules, liveScheduledAnnQuery.data, cachedAnnouncements]);
+  }, [isOnline, liveBatchesQuery.data, cachedSchedules, liveScheduledAnnQuery.data, cachedAnnouncements, profile?.role, userId]);
 
   const agendaBatches = React.useMemo<AgendaBatch[]>(() => {
     if (isOnline && liveBatchesQuery.data && liveBatchesQuery.data.length > 0) {
@@ -436,15 +459,23 @@ export function LearnerPortalPage() {
           eventTime: a.event_time,
           type: a.announcement_type,
         }))
-      : cachedAnnouncements.map((a) => ({
-          id: a.id,
-          title: a.title,
-          body: a.body,
-          eventDate: a.eventDate,
-          eventTime: a.eventTime,
-          type: a.announcementType,
-        }));
-  }, [isOnline, liveScheduledAnnQuery.data, cachedAnnouncements]);
+      : cachedAnnouncements
+          .filter((a) =>
+            isUserAllowedToViewAnnouncement({
+              role: profile?.role,
+              userId,
+              targetRoles: a.targetRoles,
+            }),
+          )
+          .map((a) => ({
+            id: a.id,
+            title: a.title,
+            body: a.body,
+            eventDate: a.eventDate,
+            eventTime: a.eventTime,
+            type: a.announcementType,
+          }));
+  }, [isOnline, liveScheduledAnnQuery.data, cachedAnnouncements, profile?.role, userId]);
 
   // Real "coming up" data for the home screen: next class and newest announcement.
   const nextClass = React.useMemo(() => {
@@ -751,13 +782,16 @@ export function LearnerPortalPage() {
 
                 <div className="hidden flex-wrap items-center gap-2 text-xs md:flex">
                   <span className="flex items-center gap-1 rounded-md bg-[#0f295c] px-2 py-1 text-white">
-                    <span className="h-2 w-2 rounded-full bg-blue-300" /> Training Batch Sessions
+                    <span className="h-2 w-2 rounded-full bg-slate-200" /> Training Batch Sessions
                   </span>
-                  <span className="flex items-center gap-1 rounded-md bg-[#0f766e] px-2 py-1 text-white">
-                    <span className="h-2 w-2 rounded-full bg-teal-200" /> Announcements
+                  <span className="flex items-center gap-1 rounded-md bg-[#059669] px-2 py-1 text-white">
+                    <span className="h-2 w-2 rounded-full bg-emerald-200" /> General Bulletin
                   </span>
-                  <span className="flex items-center gap-1 rounded-md bg-[#b45309] px-2 py-1 text-white">
-                    <span className="h-2 w-2 rounded-full bg-amber-200" /> Deadlines
+                  <span className="flex items-center gap-1 rounded-md bg-[#2563eb] px-2 py-1 text-white">
+                    <span className="h-2 w-2 rounded-full bg-blue-200" /> Scheduled Event
+                  </span>
+                  <span className="flex items-center gap-1 rounded-md bg-[#ea580c] px-2 py-1 text-white">
+                    <span className="h-2 w-2 rounded-full bg-orange-200" /> Deadlines
                   </span>
                 </div>
               </div>
@@ -797,28 +831,31 @@ export function LearnerPortalPage() {
               ) : (
                 <>
                   <div className="space-y-2.5">
-                    {pagedAnnouncements.map((a) => (
-                      <div
-                        key={a.id}
-                        className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 transition hover:bg-slate-50"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="font-bold text-slate-900">{a.title}</p>
-                          <div className="flex gap-1.5">
-                            {a.eventDate && (
-                              <Badge variant="info" className="text-[10px]">
-                                <CalendarDays className="mr-1 inline h-3 w-3" />
-                                {a.eventDate} {a.eventTime ? `· ${a.eventTime}` : ''}
-                              </Badge>
-                            )}
-                            <Badge variant="outline" className="capitalize text-[10px]">
-                              {a.type}
-                            </Badge>
+                    {pagedAnnouncements.map((a) => {
+                      const theme = getAnnouncementTypeTheme(a.type);
+                      return (
+                        <div
+                          key={a.id}
+                          className={cn('rounded-xl border p-4 transition', theme.cardClass)}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-bold text-slate-900">{a.title}</p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {a.eventDate && (
+                                <Badge variant="info" className="text-[10px]">
+                                  <CalendarDays className="mr-1 inline h-3 w-3" />
+                                  {a.eventDate} {a.eventTime ? `· ${a.eventTime}` : ''}
+                                </Badge>
+                              )}
+                              <span className={cn('inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold', theme.badgeClass)}>
+                                {theme.label}
+                              </span>
+                            </div>
                           </div>
+                          <p className="mt-2 text-xs leading-relaxed text-slate-700">{a.body}</p>
                         </div>
-                        <p className="mt-2 text-xs leading-relaxed text-slate-700">{a.body}</p>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
                   <div className="mt-4 border-t border-slate-100 pt-3">

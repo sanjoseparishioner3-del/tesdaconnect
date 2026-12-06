@@ -12,6 +12,7 @@ interface AdminActionPayload {
   targetUserId?: string;
   role?: string;
   accountStatus?: 'active' | 'inactive' | 'pending_approval';
+  institutionId?: string;
   email?: string;
   fullName?: string;
   institutionIds?: string[];
@@ -84,19 +85,89 @@ Deno.serve(async (req: Request) => {
         });
       }
 
-      // Hard rule: never allow any user to modify their own role or deactivate themselves
-      if (body.targetUserId === callerProfile.id && (body.role || body.accountStatus)) {
-        return new Response(JSON.stringify({ error: 'Users cannot modify their own authorization role or status.' }), {
+      // Hard rule: never allow any user to modify their own role, institution, or deactivate themselves
+      if (body.targetUserId === callerProfile.id && (body.role || body.accountStatus || body.institutionId)) {
+        return new Response(JSON.stringify({ error: 'Users cannot modify their own authorization role, institution, or status.' }), {
           status: 403,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
 
-      if (isInstAdmin && body.role === 'system_administrator') {
-        return new Response(JSON.stringify({ error: 'Institutional Administrators cannot grant system_administrator role.' }), {
-          status: 403,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      if (isInstAdmin) {
+        if (body.institutionId) {
+          return new Response(JSON.stringify({ error: 'Only the System Administrator can assign or move an account to an institution.' }), {
+            status: 403,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+        if (body.role === 'system_administrator') {
+          return new Response(JSON.stringify({ error: 'Institutional Administrators cannot grant system_administrator role.' }), {
+            status: 403,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+
+        const [{ data: targetProfile }, { data: callerInsts }, { data: targetInsts }] = await Promise.all([
+          adminClient.from('profiles').select('id, role').eq('id', body.targetUserId).maybeSingle(),
+          adminClient.from('institution_user').select('institution_id').eq('user_id', callerProfile.id),
+          adminClient.from('institution_user').select('institution_id').eq('user_id', body.targetUserId),
+        ]);
+
+        if (!targetProfile) {
+          return new Response(JSON.stringify({ error: 'Target account not found.' }), {
+            status: 404,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+
+        if (targetProfile.role === 'system_administrator') {
+          return new Response(JSON.stringify({ error: 'Institutional Administrators cannot modify System Administrator accounts.' }), {
+            status: 403,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+
+        const callerSet = new Set((callerInsts ?? []).map((row: { institution_id: string }) => row.institution_id));
+        const sharedCampus = (targetInsts ?? []).some((row: { institution_id: string }) => callerSet.has(row.institution_id));
+        if (!sharedCampus) {
+          return new Response(
+            JSON.stringify({ error: 'Institutional Administrators can only manage accounts within their own institution.' }),
+            { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+          );
+        }
+      }
+
+      if (isSysAdmin && body.institutionId) {
+        const { data: instRow, error: instErr } = await adminClient
+          .from('institutions')
+          .select('id, code, is_active')
+          .eq('id', body.institutionId)
+          .maybeSingle();
+
+        if (instErr || !instRow || !instRow.is_active) {
+          return new Response(JSON.stringify({ error: 'That institution is not active.' }), {
+            status: 400,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+
+        await adminClient.from('institution_user').delete().eq('user_id', body.targetUserId);
+        const { error: linkErr } = await adminClient.from('institution_user').insert({
+          user_id: body.targetUserId,
+          institution_id: body.institutionId,
+          is_primary: true,
         });
+        if (linkErr) {
+          return new Response(JSON.stringify({ error: linkErr.message }), {
+            status: 400,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+
+        await adminClient
+          .from('account_directory')
+          .update({ institution_code: instRow.code })
+          .eq('user_id', body.targetUserId);
       }
 
       const updateFields: Record<string, unknown> = {};
@@ -106,18 +177,36 @@ Deno.serve(async (req: Request) => {
         updateFields.force_password_change = body.forcePasswordChange;
       }
 
-      const { data: updated, error: updateErr } = await adminClient
-        .from('profiles')
-        .update(updateFields)
-        .eq('id', body.targetUserId)
-        .select()
-        .single();
+      let updated = null;
+      if (Object.keys(updateFields).length > 0) {
+        const { data, error: updateErr } = await adminClient
+          .from('profiles')
+          .update(updateFields)
+          .eq('id', body.targetUserId)
+          .select()
+          .single();
 
-      if (updateErr) {
-        return new Response(JSON.stringify({ error: updateErr.message }), {
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
+        if (updateErr) {
+          return new Response(JSON.stringify({ error: updateErr.message }), {
+            status: 400,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+        updated = data;
+
+        if (body.role) {
+          await adminClient
+            .from('account_directory')
+            .update({ role: body.role })
+            .eq('user_id', body.targetUserId);
+        }
+      } else {
+        const { data } = await adminClient
+          .from('profiles')
+          .select()
+          .eq('id', body.targetUserId)
+          .single();
+        updated = data;
       }
 
       if (body.accountStatus === 'inactive') {
@@ -128,9 +217,13 @@ Deno.serve(async (req: Request) => {
 
       await adminClient.from('security_audit_logs').insert({
         actor_user_id: callerProfile.id,
+        institution_id: body.institutionId ?? null,
         event: 'admin_account_updated',
         description: `Updated user ${body.targetUserId} authorization attributes.`,
-        metadata: { target_user_id: body.targetUserId, changes: updateFields },
+        metadata: {
+          target_user_id: body.targetUserId,
+          changes: { ...updateFields, ...(body.institutionId ? { institution_id: body.institutionId } : {}) },
+        },
       });
 
       return new Response(JSON.stringify({ profile: updated }), {

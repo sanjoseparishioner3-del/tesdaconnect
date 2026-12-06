@@ -1,4 +1,5 @@
 import { CalendarDays, Clock, MapPin } from 'lucide-react';
+import { getAnnouncementTypeTheme } from '@/lib/announcements/audienceRules';
 import { cn } from '@/lib/utils';
 
 export interface AgendaBatch {
@@ -112,17 +113,17 @@ export function ScheduleAgenda({ batches, events }: { batches: AgendaBatch[]; ev
           <ul className="mt-2 divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             {upcoming.map((e) => {
               const d = new Date(`${e.date}T00:00:00`);
-              const deadline = e.type === 'deadline';
+              const theme = getAnnouncementTypeTheme(e.type);
               return (
                 <li key={e.id} className="flex items-center gap-3 p-3">
-                  <div className={cn('flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl', deadline ? 'bg-amber-50 text-amber-800' : 'bg-teal-50 text-teal-800')}>
+                  <div className={cn('flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl', theme.chipClass)}>
                     <span className="text-[10px] font-semibold uppercase leading-none">{d.toLocaleDateString('en-PH', { month: 'short' })}</span>
                     <span className="text-lg font-bold leading-tight">{d.getDate()}</span>
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold text-slate-900">{e.title}</p>
                     <p className="text-xs text-slate-500">
-                      {deadline ? 'Deadline' : 'Announcement'}
+                      {theme.label}
                       {e.time ? ` · ${e.time}` : ''}
                     </p>
                   </div>

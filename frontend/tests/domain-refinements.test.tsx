@@ -86,10 +86,11 @@ describe('TESDA Connect 11 Domain & Offline Refinements', () => {
       'scholars',
       'registrar',
       'focal_person',
+      'trainer',
     ]);
 
     const regTargets = getAllowedAnnouncementTargetsForRole('registrar').map((t) => t.id);
-    expect(regTargets).toEqual(['focal_person', 'scholars']);
+    expect(regTargets).toEqual(['focal_person', 'trainer', 'scholars']);
     expect(regTargets).not.toContain('registrar');
 
     // Even if tampered input passes 'registrar', registrar sanitization strips it

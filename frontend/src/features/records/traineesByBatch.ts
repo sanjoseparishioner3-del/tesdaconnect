@@ -2,6 +2,7 @@ type One<T> = T | T[] | null;
 
 export interface BatchTraineeRow {
   id: string;
+  institution_id?: string;
   learner_name: string;
   scholar_id: string | null;
   reference_no: string;
@@ -56,4 +57,9 @@ export function groupTraineesByBatch(rows: BatchTraineeRow[], year: string): Tra
     groups.set(key, group);
   }
   return Array.from(groups.values()).sort((a, b) => a.order - b.order || (a.code ?? '').localeCompare(b.code ?? ''));
+}
+
+export function filterBatchGroups(groups: TraineeGroup[], batchKey: string): TraineeGroup[] {
+  if (!batchKey || batchKey === 'all') return groups;
+  return groups.filter((g) => g.key === batchKey);
 }
