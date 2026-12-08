@@ -28,5 +28,5 @@
     },
     "types": ["vite/client", "vite-plugin-pwa/client", "vitest/globals", "@testing-library/jest-dom"]
   },
-  "include": ["src", "tests", "e2e"]
+  "include": ["src", "tests", "e2e", "e2e-functional/**/*.ts"]
 }
