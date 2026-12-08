@@ -187,7 +187,7 @@ export const FLAT_SIDEBAR_ITEMS: NavItemConfig[] = [
     label: 'Reports & Exports',
     to: '/reports',
     section: 'records',
-    roles: ['system_administrator', 'institutional_administrator', 'registrar', 'focal_person'],
+    roles: ['system_administrator', 'institutional_administrator', 'registrar', 'focal_person', 'trainer'],
     icon: 'FileSpreadsheet',
   },
   {
@@ -236,7 +236,7 @@ export const ROUTE_ALLOWED_ROLES: Record<string, readonly AppRole[]> = {
   '/competency': ['system_administrator', 'institutional_administrator', 'registrar', 'focal_person', 'trainer'],
   '/focal-operations': ['system_administrator', 'institutional_administrator', 'focal_person', 'trainer'],
   '/courses': ['system_administrator', 'institutional_administrator', 'focal_person', 'trainer', 'scholar'],
-  '/reports': ['system_administrator', 'institutional_administrator', 'registrar', 'focal_person'],
+  '/reports': ['system_administrator', 'institutional_administrator', 'registrar', 'focal_person', 'trainer'],
   '/learner': ['applicant', 'scholar'],
   '/admin/institutions': ['system_administrator'],
   '/scholarships': ['system_administrator', 'institutional_administrator', 'registrar'],

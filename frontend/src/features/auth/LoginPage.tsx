@@ -257,6 +257,17 @@ export function LoginPage() {
   }
 
   async function continueAfterMfaOrProfile(completion: PendingAuthCompletion) {
+    // Each role signs in only through its own form: a trainee cannot open the registrar form, and so on.
+    if (loginChoice.role && !roleMatchesChoice(completion.profile.role, loginChoice.role)) {
+      const client = getSupabaseClient();
+      if (client && !completion.isOfflineSession) {
+        await client.auth.signOut().catch(() => undefined);
+      }
+      setAuthError(
+        `This is a ${ROLE_LABELS[completion.profile.role]} account. Go back and choose "${ROLE_LABELS[completion.profile.role]}" to sign in.`,
+      );
+      return;
+    }
     // The institution chosen on the sign-in page opens directly when the account belongs to it.
     const chosenCampus = loginChoice.campus
       ? completion.profile.institutions.find((i) => i.code.toUpperCase() === loginChoice.campus)

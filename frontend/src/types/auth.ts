@@ -11,6 +11,9 @@ export const APP_ROLES = [
 
 export type AppRole = (typeof APP_ROLES)[number];
 
+/** Roles an administrator can give. Focal Person was merged into Trainer and is no longer offered. */
+export const ASSIGNABLE_ROLES: readonly AppRole[] = APP_ROLES.filter((role) => role !== 'focal_person');
+
 export type AccountStatus = 'active' | 'inactive' | 'pending_approval';
 
 export interface InstitutionAssignment {
@@ -38,7 +41,7 @@ export const ROLE_LABELS: Record<AppRole, string> = {
   system_administrator: 'System Administrator',
   institutional_administrator: 'Institutional Administrator',
   registrar: 'Registrar',
-  focal_person: 'Focal Person',
+  focal_person: 'Trainer',
   trainer: 'Trainer',
   applicant: 'Trainee Applicant',
   scholar: 'Trainee',

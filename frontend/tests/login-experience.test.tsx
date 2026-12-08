@@ -94,7 +94,7 @@ vi.mock('@/lib/supabase', () => ({
   }),
 }));
 
-function renderLoginRoutes(initialEntries: Array<string | { pathname: string; search?: string; state?: unknown }> = ['/login?campus=MIF&role=registrar']) {
+function renderLoginRoutes(initialEntries: Array<string | { pathname: string; search?: string; state?: unknown }> = ['/login?portal=staff']) {
   return render(
     <MemoryRouter initialEntries={initialEntries}>
       <Routes>
@@ -140,7 +140,7 @@ describe('Unified TCTESDAConnect Login Experience & Role-Based Security', () => 
 
   it('renders the email and password sign-in with a clear Scholar / Student and Staff portal choice and no fake OAuth', async () => {
     const user = userEvent.setup();
-    renderLoginRoutes();
+    renderLoginRoutes(['/login?campus=MIF&role=registrar']);
 
     expect(screen.getByRole('heading', { name: /Training Operations Management System/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Welcome Back/i })).toBeInTheDocument();
@@ -263,7 +263,7 @@ describe('Unified TCTESDAConnect Login Experience & Role-Based Security', () => 
       error: null,
     });
 
-    renderLoginRoutes([{ pathname: '/login', search: '?campus=MIF&role=registrar', state: { from: '/dashboard' } }]);
+    renderLoginRoutes([{ pathname: '/login', search: '?portal=staff', state: { from: '/dashboard' } }]);
     await user.type(screen.getByLabelText(/Email Address/i), 'juan@scholar.ph');
     await user.type(screen.getByLabelText(/^Password$/i), 'StrongPass!123');
     await user.click(screen.getByRole('button', { name: /^Sign In$/i }));

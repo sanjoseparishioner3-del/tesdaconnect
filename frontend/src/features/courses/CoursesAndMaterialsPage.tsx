@@ -71,7 +71,8 @@ export function CoursesAndMaterialsPage() {
   const canManageCatalog =
     isSysAdmin ||
     profile?.role === 'institutional_administrator' ||
-    profile?.role === 'focal_person';
+    profile?.role === 'focal_person' ||
+    profile?.role === 'trainer';
 
   const [courseFilter, setCourseFilter] = React.useState('');
   const [selectedCourseId, setSelectedCourseId] = React.useState('');

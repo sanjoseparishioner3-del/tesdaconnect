@@ -85,18 +85,17 @@ describe('TESDA Connect 11 Domain & Offline Refinements', () => {
     expect(getAllowedAnnouncementTargetsForRole('system_administrator').map((t) => t.id)).toEqual([
       'scholars',
       'registrar',
-      'focal_person',
       'trainer',
     ]);
 
     const regTargets = getAllowedAnnouncementTargetsForRole('registrar').map((t) => t.id);
-    expect(regTargets).toEqual(['focal_person', 'trainer', 'scholars']);
+    expect(regTargets).toEqual(['trainer', 'scholars']);
     expect(regTargets).not.toContain('registrar');
 
     // Even if tampered input passes 'registrar', registrar sanitization strips it
-    const sanitized = expandAndSanitizeTargetRoles('registrar', ['registrar', 'focal_person', 'scholars']);
+    const sanitized = expandAndSanitizeTargetRoles('registrar', ['registrar', 'trainer', 'scholars']);
     expect(sanitized.targetRoles).not.toContain('registrar');
-    expect(sanitized.targetRoles).toContain('focal_person');
+    expect(sanitized.targetRoles).toContain('trainer');
     expect(sanitized.targetRoles).toContain('scholar');
     expect(sanitized.targetRoles).toContain('applicant');
   });

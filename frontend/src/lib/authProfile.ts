@@ -363,7 +363,8 @@ export async function refreshOfflineCachesForUser(
     role === 'registrar' ||
     role === 'institutional_administrator' ||
     role === 'system_administrator' ||
-    role === 'focal_person';
+    role === 'focal_person' ||
+    role === 'trainer';
 
   if (canViewTraineeDirectory) {
     const { data: appRows, error: dirErr } = await client

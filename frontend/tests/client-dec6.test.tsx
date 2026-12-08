@@ -125,7 +125,7 @@ describe('Client changes (Dec 6)', () => {
     expect(getAllowedAnnouncementTargetsForRole('registrar').map((t) => t.id)).toContain('trainer');
 
     const trainerTargeted = expandAndSanitizeTargetRoles('registrar', ['trainer']);
-    expect(trainerTargeted.targetRoles).toEqual(['trainer']);
+    expect(trainerTargeted.targetRoles).toEqual(['trainer', 'focal_person']);
 
     expect(isUserAllowedToViewAnnouncement({ role: 'trainer', targetRoles: ['trainer'] })).toBe(true);
     expect(isUserAllowedToViewAnnouncement({ role: 'trainer', targetRoles: ['scholar', 'applicant'] })).toBe(false);

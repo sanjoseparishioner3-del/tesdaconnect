@@ -39,6 +39,8 @@ export function DigitalSystemIdCard(props: DigitalSystemIdCardProps) {
   const [downloading, setDownloading] = React.useState(false);
   const [printModalOpen, setPrintModalOpen] = React.useState(false);
   const [isPrinting, setIsPrinting] = React.useState(false);
+  const [changingPhoto, setChangingPhoto] = React.useState(false);
+  const photoInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const sysCode = `TC-${props.systemAccountId.slice(0, 8).toUpperCase()}`;
   const status = (props.enrollmentStatus || 'draft').toLowerCase();
@@ -327,6 +329,27 @@ export function DigitalSystemIdCard(props: DigitalSystemIdCardProps) {
           <Button type="button" size="sm" variant="outline" onClick={handleTriggerPrint} className="flex-1 sm:flex-none">
             <Printer className="h-3.5 w-3.5" /> Print ID
           </Button>
+          {props.onChangePhoto && (
+            <>
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="sr-only"
+                aria-label="Choose a new ID picture"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file || !props.onChangePhoto) return;
+                  setChangingPhoto(true);
+                  void props.onChangePhoto(file).finally(() => setChangingPhoto(false));
+                }}
+              />
+              <Button type="button" size="sm" variant="outline" disabled={changingPhoto} onClick={() => photoInputRef.current?.click()} className="flex-1 sm:flex-none">
+                {changingPhoto ? 'Saving picture…' : props.photoUrl ? 'Change ID picture' : 'Add ID picture'}
+              </Button>
+            </>
+          )}
           <Button type="button" size="sm" onClick={() => void handleDownload()} disabled={downloading} className="w-full sm:w-auto">
             <Download className="h-3.5 w-3.5" /> {downloading ? 'Generating PDF...' : 'Download ID PDF'}
           </Button>

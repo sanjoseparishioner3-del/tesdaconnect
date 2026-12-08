@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
+import { toSquareJpegDataUrl } from '@/lib/images/squarePhoto';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -211,6 +212,11 @@ export function LearnerPortalPage() {
     let active = true;
     let revokeUrl: string | null = null;
     async function resolveIdPhoto() {
+      const saved = typeof ownProfileData?.id_picture_url === 'string' ? ownProfileData.id_picture_url : '';
+      if (saved.startsWith('data:image/')) {
+        if (active) setIdPhotoUrl(saved);
+        return;
+      }
       const idPicDoc = displayedDocs.find((d) => normalizeDocumentTypeKey(d.document_type) === 'id_pictures');
       if (!idPicDoc) {
         if (active) setIdPhotoUrl(null);
@@ -239,7 +245,25 @@ export function LearnerPortalPage() {
       active = false;
       if (revokeUrl) URL.revokeObjectURL(revokeUrl);
     };
-  }, [displayedDocs, isOnline]);
+  }, [displayedDocs, isOnline, ownProfileData?.id_picture_url]);
+
+  async function handleChangeIdPhoto(file: File) {
+    const client = getSupabaseClient();
+    if (!client || !isOnline) {
+      toast.error('Connect to the internet to change your ID picture.');
+      return;
+    }
+    try {
+      const dataUrl = await toSquareJpegDataUrl(file);
+      const { error } = await client.rpc('update_own_id_picture', { p_data_url: dataUrl });
+      if (error) throw new Error(error.message);
+      setIdPhotoUrl(dataUrl);
+      await ownLearnerProfileQuery.refetch();
+      toast.success('ID picture saved. It now shows on your Digital ID.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'The picture could not be saved.');
+    }
+  }
 
   const progressQuery = useQuery<OwnCompetencyRow[]>({
     queryKey: ['learner-own-competency', ownApp?.id],
@@ -611,6 +635,7 @@ export function LearnerPortalPage() {
             uliNumber: uliValue,
             photoUrl: idPhotoUrl,
             contactNumber: asText(ownProfileData?.contact_number) || null,
+            onChangePhoto: handleChangeIdPhoto,
           }}
         />
         {Boolean(activity.data?.length) && (

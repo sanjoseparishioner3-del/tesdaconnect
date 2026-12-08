@@ -14,6 +14,30 @@ export interface DigitalSystemIdCardProps {
   uliNumber?: string | null;
   photoUrl?: string | null;
   contactNumber?: string | null;
+  /** When given, the card shows a button to change the ID picture. */
+  onChangePhoto?: (file: File) => Promise<void>;
+}
+
+/** Reads a data URL or a web address into bytes the PDF can embed (JPEG or PNG only). */
+export async function loadPhotoBytes(url: string | null | undefined): Promise<{ bytes: Uint8Array; type: 'png' | 'jpg' } | null> {
+  if (!url) return null;
+  try {
+    if (url.startsWith('data:')) {
+      const match = /^data:image\/(png|jpe?g);base64,(.+)$/i.exec(url);
+      if (!match?.[2]) return null;
+      const binary = atob(match[2]);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      return { bytes, type: match[1]?.toLowerCase() === 'png' ? 'png' : 'jpg' };
+    }
+    const response = await fetch(url);
+    if (!response.ok) return null;
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!/image\/(png|jpe?g)/i.test(contentType)) return null;
+    return { bytes: new Uint8Array(await response.arrayBuffer()), type: /png/i.test(contentType) ? 'png' : 'jpg' };
+  } catch {
+    return null;
+  }
 }
 
 export async function downloadDigitalSystemIdPdf(props: DigitalSystemIdCardProps): Promise<void> {
@@ -53,12 +77,26 @@ export async function downloadDigitalSystemIdPdf(props: DigitalSystemIdCardProps
     borderColor: navy,
     borderWidth: 1.5,
   });
-  const initials = (props.fullName || 'TC')
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() ?? '')
-    .join('');
-  page.drawText(initials || 'TC', { x: 142, y: 336, size: 22, font: fontBold, color: navy });
+  // The trainee's ID picture goes in the box; initials only when there is no picture.
+  const photo = await loadPhotoBytes(props.photoUrl);
+  let drewPhoto = false;
+  if (photo) {
+    try {
+      const image = photo.type === 'png' ? await doc.embedPng(photo.bytes) : await doc.embedJpg(photo.bytes);
+      page.drawImage(image, { x: 111, y: 295, width: 98, height: 98 });
+      drewPhoto = true;
+    } catch {
+      drewPhoto = false;
+    }
+  }
+  if (!drewPhoto) {
+    const initials = (props.fullName || 'TC')
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() ?? '')
+      .join('');
+    page.drawText(initials || 'TC', { x: 142, y: 336, size: 22, font: fontBold, color: navy });
+  }
 
   // Name & role
   page.drawText((props.fullName || 'Learner').toUpperCase().slice(0, 32), {

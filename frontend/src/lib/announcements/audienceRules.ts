@@ -54,17 +54,15 @@ export function getAnnouncementTypeTheme(type?: string | null): AnnouncementType
 export function getAllowedAnnouncementTargetsForRole(role?: AppRole | null): TargetGroupOption[] {
   if (role === 'system_administrator' || role === 'institutional_administrator') {
     return [
-      { id: 'scholars', label: 'Scholars & Students' },
+      { id: 'scholars', label: 'Trainees' },
       { id: 'registrar', label: 'Registrar' },
-      { id: 'focal_person', label: 'Focal Person' },
       { id: 'trainer', label: 'Trainer' },
     ];
   }
   if (role === 'registrar') {
     return [
-      { id: 'focal_person', label: 'Focal Person' },
       { id: 'trainer', label: 'Trainer' },
-      { id: 'scholars', label: 'Scholars & Students' },
+      { id: 'scholars', label: 'Trainees' },
     ];
   }
   return [];
@@ -122,7 +120,9 @@ export function expandAndSanitizeTargetRoles(
     } else if (g === 'focal_person') {
       targetSet.add('focal_person');
     } else if (g === 'trainer') {
+      // Focal Person was merged into Trainer; reach any account not yet moved over too.
       targetSet.add('trainer');
+      targetSet.add('focal_person');
     }
   }
 
@@ -153,7 +153,7 @@ export function formatTargetRolesSummary(targetRoles?: string[] | null, fallback
   const labels: string[] = [];
   if (targetRoles.includes('scholar') || targetRoles.includes('applicant')) labels.push('Trainees');
   if (targetRoles.includes('registrar')) labels.push('Registrar');
-  if (targetRoles.includes('focal_person')) labels.push('Focal Person');
+  if (targetRoles.includes('focal_person') && !targetRoles.includes('trainer')) labels.push('Trainer');
   if (targetRoles.includes('trainer')) labels.push('Trainer');
   return labels.length > 0 ? labels.join(' · ') : fallbackAudience ?? 'all';
 }

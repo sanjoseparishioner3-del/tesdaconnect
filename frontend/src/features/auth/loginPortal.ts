@@ -10,8 +10,7 @@ export type LoginRoleKey =
 
 export const LOGIN_ROLES: Array<{ key: LoginRoleKey; label: string; hint: string }> = [
   { key: 'trainee', label: 'Trainee', hint: 'Register, upload documents and follow your training' },
-  { key: 'trainer', label: 'Trainer', hint: 'Classes and Institutional Assessment' },
-  { key: 'focal_person', label: 'Focal Person', hint: 'Progress and Achievement Charts' },
+  { key: 'trainer', label: 'Trainer', hint: 'Charts, tasks, scoring and Institutional Assessment' },
   { key: 'registrar', label: 'Registrar', hint: 'Enrollment, batches and trainee records' },
   { key: 'institutional_administrator', label: 'Institutional Administrator', hint: 'Manage your institution' },
   { key: 'system_administrator', label: 'System Administrator', hint: 'All institutions and accounts' },
@@ -57,5 +56,7 @@ export function roleLabel(key: LoginRoleKey | null): string {
 export function roleMatchesChoice(actualRole: string, choice: LoginRoleKey | null): boolean {
   if (!choice) return true;
   if (choice === 'trainee') return actualRole === 'scholar' || actualRole === 'applicant';
+  // Focal Person accounts became Trainers.
+  if (choice === 'trainer') return actualRole === 'trainer' || actualRole === 'focal_person';
   return actualRole === choice;
 }

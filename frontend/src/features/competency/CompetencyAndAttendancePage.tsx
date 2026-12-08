@@ -77,7 +77,8 @@ export function CompetencyAndAttendancePage() {
   const queryClient = useQueryClient();
 
   // Strictly managed by Focal Person per TESDA workflow rules; Admins and Registrars oversee read-only
-  const canManageCharts = profile?.role === 'focal_person';
+  // Focal Person was merged into Trainer: trainers now set up charts, units and tasks.
+  const canManageCharts = profile?.role === 'focal_person' || profile?.role === 'trainer';
   // Trainers score tasks too (Institutional Assessment). Setting up charts stays with the Focal Person.
   const canScore = canManageCharts || profile?.role === 'trainer';
 

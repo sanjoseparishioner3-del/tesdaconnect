@@ -8,7 +8,7 @@ import { Label } from '@/components/ui/label';
 import { isSupabaseConfigured } from '@/lib/env';
 import { getSupabaseClient } from '@/lib/supabase';
 import { useAuthStore } from '@/stores/authStore';
-import { APP_ROLES, ROLE_LABELS, type AppRole } from '@/types/auth';
+import { ASSIGNABLE_ROLES, ROLE_LABELS, type AppRole } from '@/types/auth';
 
 interface AccountSummaryRow {
   id: string;
@@ -253,7 +253,7 @@ export function MoveAccountCard({
             onChange={(e) => setTargetRole(e.target.value as AppRole)}
             className="h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-base sm:h-10 sm:text-sm"
           >
-            {APP_ROLES.map((r) => (
+            {ASSIGNABLE_ROLES.map((r) => (
               <option key={r} value={r}>
                 {ROLE_LABELS[r]}
               </option>

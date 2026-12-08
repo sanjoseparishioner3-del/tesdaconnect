@@ -14,7 +14,7 @@ describe('sign in: institution first, then role', () => {
     expect(readLoginChoice(new URLSearchParams('campus=mif&role=registrar'))).toEqual({ campus: 'MIF', role: 'registrar' });
     expect(readLoginChoice(new URLSearchParams('campus=MIF&role=hacker'))).toEqual({ campus: 'MIF', role: null });
     expect(readPortal(new URLSearchParams('campus=MIF&role=trainee'))).toBe('scholar');
-    expect(readPortal(new URLSearchParams('campus=MIF&role=focal_person'))).toBe('staff');
+    expect(readPortal(new URLSearchParams('campus=MIF&role=trainer'))).toBe('staff');
   });
 
   it('checks the real role against the chosen one', () => {
@@ -24,7 +24,7 @@ describe('sign in: institution first, then role', () => {
     expect(roleMatchesChoice('registrar', 'registrar')).toBe(true);
   });
 
-  it('shows the institutions first and the six roles after one is picked', async () => {
+  it('shows the institutions first and the five roles after one is picked', async () => {
     const onPickCampus = vi.fn();
     const onPickRole = vi.fn();
     const user = userEvent.setup();
@@ -35,7 +35,7 @@ describe('sign in: institution first, then role', () => {
     expect(onPickCampus).toHaveBeenCalledWith('MIF');
 
     rerender(<PortalChooser campus="MIF" onPickCampus={onPickCampus} onPickRole={onPickRole} />);
-    for (const label of ['Trainee', 'Trainer', 'Focal Person', 'Registrar', 'Institutional Administrator', 'System Administrator']) {
+    for (const label of ['Trainee', 'Trainer', 'Registrar', 'Institutional Administrator', 'System Administrator']) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
     await user.click(screen.getByText('Trainee'));

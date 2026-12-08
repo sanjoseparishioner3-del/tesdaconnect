@@ -358,7 +358,7 @@ export function App() {
                   <Route path="/courses" element={<CoursesAndMaterialsPage />} />
                 </Route>
 
-                <Route element={<RoleRoute allowedRoles={['system_administrator', 'institutional_administrator', 'registrar', 'focal_person']} />}>
+                <Route element={<RoleRoute allowedRoles={['system_administrator', 'institutional_administrator', 'registrar', 'focal_person', 'trainer']} />}>
                   <Route path="/reports" element={<ReportsPage />} />
                 </Route>
 

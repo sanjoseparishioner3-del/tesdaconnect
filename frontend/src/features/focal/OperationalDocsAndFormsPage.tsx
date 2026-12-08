@@ -91,7 +91,8 @@ export function OperationalDocsAndFormsPage() {
   const canWriteOperational =
     profile?.role === 'system_administrator' ||
     profile?.role === 'institutional_administrator' ||
-    profile?.role === 'focal_person';
+    profile?.role === 'focal_person' ||
+    profile?.role === 'trainer';
 
   const institutionsQuery = useQuery<InstitutionOption[]>({
     queryKey: ['ops-institutions'],
