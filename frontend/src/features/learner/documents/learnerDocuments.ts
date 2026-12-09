@@ -111,6 +111,22 @@ export function computeCompliance(rows: RequirementRow[]) {
   return { requiredTotal: required.length, submitted, verified, waiting, complete: submitted === required.length };
 }
 
+/**
+ * Deletes one submitted (not yet verified) document: the database row first, then the stored
+ * file, then the copy kept on this device. Used for Delete and for the old file on Replace.
+ */
+export async function deleteSubmittedDocument(file: Pick<LearnerDocumentFile, 'id' | 'storage_path'>): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) throw new Error('Connect to the internet to delete this file.');
+  const { error } = await client.from('learner_documents').delete().eq('id', file.id);
+  if (error) throw new Error(error.message);
+  if (file.storage_path) {
+    // The record is already gone; a leftover stored file is harmless, so do not fail on it.
+    await client.storage.from('learner-documents').remove([file.storage_path]).catch(() => undefined);
+  }
+  await offlineDb.cachedDocuments.delete(file.id).catch(() => undefined);
+}
+
 interface ServerDocRow {
   id: string;
   document_type: string;

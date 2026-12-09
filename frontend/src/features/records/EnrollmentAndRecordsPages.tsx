@@ -28,6 +28,7 @@ import { isSupabaseConfigured } from '@/lib/env';
 import { downloadMis0301Pdf } from '@/lib/forms/generateMis0301Pdf';
 import { createEmptyMis0301Values } from '@/lib/forms/mis0301Schema';
 import { getDocumentLabel } from '@/lib/documents/requiredDocuments';
+import { canConfirmEnrollment, type PriorityItem } from '@/lib/documents/priorityDocuments';
 import { getSupabaseClient } from '@/lib/supabase';
 import { formatShortDateTime, sanitizeCsvCell } from '@/lib/utils';
 import { offlineDb, safeDexieWrite } from '@/lib/db/dexie';
@@ -46,6 +47,21 @@ interface Readiness {
   application_id: string;
   score: number;
   requirements: Array<{ key: string; status: string; missing_fields?: string[] }>;
+}
+
+interface Priority {
+  application_id: string;
+  ready: boolean;
+  items: PriorityItem[];
+}
+
+/** The 4 documents needed to enroll. Returns null when the database rule is not installed yet. */
+async function fetchPriority(ids: string[]): Promise<Priority[] | null> {
+  const client = getSupabaseClient();
+  if (!client || ids.length === 0) return [];
+  const result = await client.rpc('get_enrollment_priority', { p_application_ids: ids });
+  if (result.error) return null;
+  return (result.data ?? []) as Priority[];
 }
 
 export function EnrollmentReviewPage() {
@@ -68,7 +84,7 @@ export function EnrollmentReviewPage() {
     enabled: isSupabaseConfigured && isOnline && Boolean(profile),
     queryFn: async () => {
       const client = getSupabaseClient();
-      if (!client) return { rows: [], checks: [] };
+      if (!client) return { rows: [], checks: [], priorities: [] as Priority[] };
       const { data, error } = await client
         .from('enrollment_applications')
         .select('id, reference_no, learner_user_id, learner_name, email, application_status, record_completeness, scholar_id, institution_id, course_id, archived_at, forwarding_id, version, courses(name, code), institutions(name, code)')
@@ -79,10 +95,11 @@ export function EnrollmentReviewPage() {
         .returns<EnrollmentRow[]>();
       if (error) throw new Error(error.message);
       const rows = data ?? [];
-      if (!canReview || rows.length === 0) return { rows, checks: [] };
+      if (!canReview || rows.length === 0) return { rows, checks: [], priorities: [] as Priority[] };
       const checks = await client.rpc('get_enrollment_readiness', { p_application_ids: rows.map((row) => row.id) });
       if (checks.error) throw new Error(checks.error.message);
-      return { rows, checks: (checks.data ?? []) as Readiness[] };
+      const priorities = (await fetchPriority(rows.map((row) => row.id))) ?? [];
+      return { rows, checks: (checks.data ?? []) as Readiness[], priorities };
     },
   });
 
@@ -127,10 +144,20 @@ export function EnrollmentReviewPage() {
     },
   });
 
+  const priority = useQuery({
+    queryKey: ['enrollment-review-priority', selectedId, selected?.version],
+    enabled: isOnline && canReview && Boolean(details.data) && Boolean(selectedId),
+    queryFn: async () => {
+      const rows = await fetchPriority(selectedId ? [selectedId] : []);
+      return rows === null ? null : rows[0] ?? null;
+    },
+  });
+
   const refresh = async () => {
     await Promise.all([
       queue.refetch(),
       queryClient.invalidateQueries({ queryKey: ['enrollment-review-readiness', selectedId] }),
+      queryClient.invalidateQueries({ queryKey: ['enrollment-review-priority', selectedId] }),
       queryClient.invalidateQueries({ queryKey: ['trainee-records'] }),
     ]);
     refetchQuotas();
@@ -199,6 +226,12 @@ export function EnrollmentReviewPage() {
   const quotaFull = selected ? isConfirmBlocked(quotaStatuses, selected.institution_id, selected.course_id) : false;
   const busy = reviewAction.isPending || !isOnline;
   const canReturn = selected?.application_status === 'submitted';
+  const currentPriority = priority.data;
+  // Before the priority rule is installed in the database, fall back to the full checklist.
+  const priorityReady = currentPriority === null ? complete : Boolean(currentPriority?.ready) && !priority.isFetching;
+  const canConfirm = currentPriority === null
+    ? selected?.application_status === 'verified' && complete && !quotaFull
+    : canConfirmEnrollment({ status: selected?.application_status, priorityReady, quotaFull });
 
   return (
     <div className="space-y-6">
@@ -216,7 +249,7 @@ export function EnrollmentReviewPage() {
       <Card>
         <CardHeader>
           <CardTitle>Applications for Review ({rows.length})</CardTitle>
-          <CardDescription>Open the student details to check requirements before marking the requirements completed and confirming enrollment.</CardDescription>
+          <CardDescription>Open the student details to check requirements. Once the 4 priority documents (Registration Form, PSA Birth Certificate, Valid ID and ID Picture) are uploaded, you can confirm enrollment.</CardDescription>
         </CardHeader>
         <CardContent>
           {queue.isError && <p role="alert" className="text-sm text-red-700">{queue.error.message}</p>}
@@ -240,12 +273,14 @@ export function EnrollmentReviewPage() {
                   <tbody className="divide-y divide-slate-100">
                     {rows.slice(page.startIndex, page.endIndex).map((row) => {
                       const check = queue.data?.checks.find((item) => item.application_id === row.id);
+                      const rowPriority = queue.data?.priorities.find((item) => item.application_id === row.id);
                       return (
                         <tr key={row.id}>
                           <td className="py-2.5 pr-4 font-mono text-xs">{row.reference_no}</td>
                           <td className="py-2.5 pr-4 font-medium">{row.learner_name}</td>
                           <td className="py-2.5 pr-4">
                             {check ? <Badge variant={check.score === 100 ? 'success' : 'warning'}>{check.score}%</Badge> : '—'}
+                            {rowPriority?.ready && <Badge variant="success" className="ml-1.5">Ready to enroll</Badge>}
                             {check?.requirements.filter((r) => r.status !== 'Complete').map((r) => (
                               <p key={r.key} className="mt-1 text-xs text-slate-600">{getDocumentLabel(r.key)} · {r.status}</p>
                             ))}
@@ -298,6 +333,23 @@ export function EnrollmentReviewPage() {
                   </li>
                 ))}
               </ul>
+              {currentPriority && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3">
+                  <p className="text-sm font-semibold text-slate-900">
+                    Needed to enroll: {currentPriority.items.filter((i) => i.status === 'Uploaded' || i.status === 'Verified').length} of 4 priority documents
+                  </p>
+                  <ul className="mt-1 flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-700">
+                    {currentPriority.items.map((item) => (
+                      <li key={item.key}>{getDocumentLabel(item.key)} · <strong>{item.status}</strong></li>
+                    ))}
+                  </ul>
+                  <p className="mt-1 text-xs text-slate-600">
+                    {currentPriority.ready
+                      ? 'The 4 priority documents are in. You can confirm enrollment now; the other documents can follow later.'
+                      : 'Confirm Enrollment appears once all 4 are uploaded and none is returned.'}
+                  </p>
+                </div>
+              )}
               {batchPrompt && <p className="text-sm text-amber-800">{batchPrompt}</p>}
               {returning && (
                 <div className="space-y-1">
@@ -315,19 +367,21 @@ export function EnrollmentReviewPage() {
                   </>
                 ) : (
                   <>
-                    {canReturn && (
-                      <>
-                        <Button size="sm" disabled={busy || !complete} onClick={() => reviewAction.mutate('verify')}>
-                          Mark Requirements Completed
-                        </Button>
-                        <Button size="sm" variant="outline" disabled={busy} onClick={() => setReturning(true)}>Return / Unsubmit</Button>
-                      </>
-                    )}
-                    {selected?.application_status === 'verified' && (
-                      <Button size="sm" disabled={busy || !complete || quotaFull}
+                    {(canConfirm || quotaFull) && (selected?.application_status === 'submitted' || selected?.application_status === 'verified') && (
+                      <Button size="sm" disabled={busy || !canConfirm}
                         onClick={() => reviewAction.mutate(batchPrompt ? 'confirm_next' : 'confirm')}>
                         {quotaFull ? 'Quota Full' : batchPrompt ? 'Confirm in Next Batch' : 'Confirm Enrollment'}
                       </Button>
+                    )}
+                    {canReturn && (
+                      <>
+                        {complete && (
+                          <Button size="sm" variant="outline" disabled={busy} onClick={() => reviewAction.mutate('verify')}>
+                            Mark Requirements Completed
+                          </Button>
+                        )}
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => setReturning(true)}>Return / Unsubmit</Button>
+                      </>
                     )}
                   </>
                 )}

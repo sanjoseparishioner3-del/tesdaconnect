@@ -12,6 +12,7 @@ import {
   FileText,
   KeyRound,
   Loader2,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   Trash2,
@@ -29,6 +30,7 @@ import {
   saveDocumentForUpload,
   useUploadProgressStore,
 } from '@/lib/documents/uploadQueue';
+import { fileChangeRules, isPriorityDocument } from '@/lib/documents/priorityDocuments';
 import { getSupabaseClient } from '@/lib/supabase';
 import { refreshReactiveQueueCounts } from '@/lib/sync/connectivityMonitor';
 import { flushQueuedOfflineDocuments } from '@/lib/sync/supabaseTransport';
@@ -36,6 +38,7 @@ import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/authStore';
 import { useConnectivityStore } from '@/stores/connectivityStore';
 import {
+  deleteSubmittedDocument,
   fileRequirementStatus,
   LEARNER_DOCUMENTS_QUERY_KEY,
   matchesFilter,
@@ -132,6 +135,7 @@ export function LearnerDocumentsPanel() {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const cameraInputRef = React.useRef<HTMLInputElement>(null);
   const pickTargetRef = React.useRef<string | null>(null);
+  const replaceTargetRef = React.useRef<LearnerDocumentFile | null>(null);
 
   // Refresh server rows whenever a queued file has been confirmed and left the queue.
   const queuedCount = files.filter((f) => f.queuedUpload).length;
@@ -156,13 +160,17 @@ export function LearnerDocumentsPanel() {
       .catch(() => undefined);
   }, [userId]);
 
-  function openPicker(requirementKey: string, source: 'file' | 'camera') {
+  function openPicker(requirementKey: string, source: 'file' | 'camera', replaceFile?: LearnerDocumentFile) {
     pickTargetRef.current = requirementKey;
+    replaceTargetRef.current = replaceFile ?? null;
     (source === 'camera' ? cameraInputRef : fileInputRef).current?.click();
   }
 
   async function handleFilesSelected(event: React.ChangeEvent<HTMLInputElement>) {
-    const selected = Array.from(event.target.files ?? []);
+    const replacing = replaceTargetRef.current;
+    replaceTargetRef.current = null;
+    // Replacing swaps one file for one file.
+    const selected = Array.from(event.target.files ?? []).slice(0, replacing ? 1 : undefined);
     event.target.value = '';
     const requirementKey = pickTargetRef.current;
     if (!selected.length || !requirementKey || !userId) return;
@@ -186,8 +194,17 @@ export function LearnerDocumentsPanel() {
     if (saved === 0) return;
 
     setExpanded(requirementKey);
+    if (replacing) {
+      try {
+        await deleteSubmittedDocument(replacing);
+        await queryClient.invalidateQueries({ queryKey: [LEARNER_DOCUMENTS_QUERY_KEY] });
+      } catch (err) {
+        toast.error(`The new file was saved, but the old file could not be removed: ${err instanceof Error ? err.message : 'unknown error'}`);
+      }
+    }
     await refreshReactiveQueueCounts(userId);
-    toast.success(isOnline ? 'Saved. Uploading in the background…' : 'Saved on this device. It will be sent when you are back online.');
+    if (replacing) toast.success(isOnline ? 'File replaced. Uploading the new file…' : 'New file saved on this device.');
+    else toast.success(isOnline ? 'Saved. Uploading in the background…' : 'Saved on this device. It will be sent when you are back online.');
     if (isOnline) startSync();
   }
 
@@ -233,6 +250,17 @@ export function LearnerDocumentsPanel() {
     if (!window.confirm(`Remove "${file.original_name}" from this device? It has not been submitted.`)) return;
     await removeUnsubmittedDocument(file.id);
     if (userId) await refreshReactiveQueueCounts(userId);
+  }
+
+  async function handleDeleteSubmitted(file: LearnerDocumentFile) {
+    if (!window.confirm(`Delete "${file.original_name}"? The registrar will no longer see this file.`)) return;
+    try {
+      await deleteSubmittedDocument(file);
+      await queryClient.invalidateQueries({ queryKey: [LEARNER_DOCUMENTS_QUERY_KEY] });
+      toast.success('File deleted.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not delete the file.');
+    }
   }
 
   const visibleRows = rows.filter((r) => matchesFilter(r.status, filter));
@@ -306,12 +334,14 @@ export function LearnerDocumentsPanel() {
               isSaving={savingKey === row.key}
               progress={progress}
               onToggle={() => setExpanded((cur) => (cur === row.key ? null : row.key))}
-              onPick={(source) => openPicker(row.key, source)}
+              isOnline={isOnline}
+              onPick={(source, replaceFile) => openPicker(row.key, source, replaceFile)}
               onView={(f) => void handleView(f, 'view')}
               onDownload={(f) => void handleView(f, 'download')}
               onRetry={(f) => void handleRetry(f)}
               onCancel={(f) => void handleCancel(f)}
               onRemove={(f) => void handleRemove(f)}
+              onDeleteSubmitted={(f) => void handleDeleteSubmitted(f)}
             />
           ))}
       </ul>
@@ -327,6 +357,7 @@ function RequirementItem({
   row,
   isExpanded,
   isSaving,
+  isOnline,
   progress,
   onToggle,
   onPick,
@@ -335,18 +366,21 @@ function RequirementItem({
   onRetry,
   onCancel,
   onRemove,
+  onDeleteSubmitted,
 }: {
   row: RequirementRow;
   isExpanded: boolean;
   isSaving: boolean;
+  isOnline: boolean;
   progress: Record<string, { loaded: number; total: number }>;
   onToggle: () => void;
-  onPick: (source: 'file' | 'camera') => void;
+  onPick: (source: 'file' | 'camera', replaceFile?: LearnerDocumentFile) => void;
   onView: (f: LearnerDocumentFile) => void;
   onDownload: (f: LearnerDocumentFile) => void;
   onRetry: (f: LearnerDocumentFile) => void;
   onCancel: (f: LearnerDocumentFile) => void;
   onRemove: (f: LearnerDocumentFile) => void;
+  onDeleteSubmitted: (f: LearnerDocumentFile) => void;
 }) {
   const newest = row.files[0];
   const p = newest ? progress[newest.id] : undefined;
@@ -372,6 +406,7 @@ function RequirementItem({
             <span className="mt-0.5 flex items-center gap-1.5">
               <StatusChip status={row.status} percent={percent} />
               {row.optional && <span className="text-[11px] text-slate-400">If applicable</span>}
+              {isPriorityDocument(row.key) && <span className="text-[11px] font-semibold text-amber-700">Needed to enroll</span>}
             </span>
           </span>
           <ChevronDown className={cn('h-4 w-4 shrink-0 text-slate-400 transition-transform', isExpanded && 'rotate-180')} aria-hidden="true" />
@@ -380,7 +415,7 @@ function RequirementItem({
           <button
             type="button"
             disabled={isSaving}
-            onClick={() => onPick('file')}
+            onClick={() => onPick('file', row.status === 'returned' && newest && fileChangeRules(newest, isOnline).canReplace ? newest : undefined)}
             className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[#0f295c] px-3 text-xs font-semibold text-white hover:bg-[#143a77] disabled:opacity-60"
           >
             {isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
@@ -421,6 +456,7 @@ function RequirementItem({
                 const fp = progress[f.id];
                 const fPercent = fp && fp.total ? Math.round((fp.loaded / fp.total) * 100) : undefined;
                 const unsent = Boolean(f.queuedUpload);
+                const rules = fileChangeRules(f, isOnline);
                 return (
                   <li key={f.id} className="rounded-xl border border-slate-200 bg-white p-3">
                     <div className="flex items-center justify-between gap-2">
@@ -443,7 +479,10 @@ function RequirementItem({
                         <SmallAction onClick={() => onCancel(f)} Icon={X} label="Cancel" />
                       )}
                       {unsent && <SmallAction onClick={() => onRemove(f)} Icon={Trash2} label="Remove" tone="danger" />}
+                      {rules.canReplace && <SmallAction onClick={() => onPick('file', f)} Icon={RefreshCw} label="Replace" disabled={isSaving} />}
+                      {rules.canDelete && <SmallAction onClick={() => onDeleteSubmitted(f)} Icon={Trash2} label="Delete" tone="danger" />}
                     </div>
+                    {!unsent && rules.reason && <p className="mt-1.5 text-[11px] text-slate-500">{rules.reason}</p>}
                   </li>
                 );
               })}
@@ -480,18 +519,21 @@ function SmallAction({
   Icon,
   label,
   tone = 'default',
+  disabled = false,
 }: {
   onClick: () => void;
   Icon: React.ComponentType<{ className?: string }>;
   label: string;
   tone?: 'default' | 'danger';
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={onClick}
       className={cn(
-        'inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold',
+        'inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold disabled:opacity-60',
         tone === 'danger' ? 'border-red-100 text-red-700 hover:bg-red-50' : 'border-slate-200 text-slate-700 hover:bg-slate-50',
       )}
     >

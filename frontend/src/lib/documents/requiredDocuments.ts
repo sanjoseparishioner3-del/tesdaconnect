@@ -32,7 +32,7 @@ export const TESDA_REQUIRED_DOCUMENTS: RequiredDocumentSpec[] = [
   {
     key: 'government_id',
     label: 'Valid Government-Issued ID',
-    description: 'Original and photocopy of a valid ID.',
+    description: 'Original and photocopy of a valid ID, such as the National ID. Upload the front and the back as separate files.',
   },
   {
     key: 'medical_certificate',
