@@ -19,7 +19,6 @@ import { Label } from '@/components/ui/label';
 import { Pagination, usePagination } from '@/components/ui/pagination';
 import { AppDialog } from '@/components/ui/dialog';
 import { parseConfirmError } from '@/features/batches/batchRules';
-import { QuotaStatusPanel } from '@/features/records/QuotaStatusPanel';
 import { isConfirmBlocked } from '@/features/records/quotaStatus';
 import { useCampusQuotas } from '@/features/records/useCampusQuotas';
 import { TraineesByBatchCard } from '@/features/records/TraineesByBatchCard';
@@ -73,7 +72,6 @@ export function EnrollmentReviewPage() {
   const [returning, setReturning] = React.useState(false);
   const [batchPrompt, setBatchPrompt] = React.useState<string | null>(null);
   const { statuses: quotaStatuses, refetch: refetchQuotas } = useCampusQuotas();
-  const campusNames = Object.fromEntries((profile?.institutions ?? []).map((i) => [i.institutionId, `${i.name} (${i.code})`]));
   const canReview =
     profile?.role === 'registrar' ||
     profile?.role === 'institutional_administrator' ||
@@ -100,18 +98,6 @@ export function EnrollmentReviewPage() {
       if (checks.error) throw new Error(checks.error.message);
       const priorities = (await fetchPriority(rows.map((row) => row.id))) ?? [];
       return { rows, checks: (checks.data ?? []) as Readiness[], priorities };
-    },
-  });
-
-  const courseNames = useQuery({
-    queryKey: ['course-names-for-quota'],
-    enabled: isOnline && quotaStatuses.some((q) => q.courses.length > 0),
-    queryFn: async () => {
-      const client = getSupabaseClient();
-      if (!client) return {};
-      const { data, error } = await client.from('courses').select('id, name').returns<Array<{ id: string; name: string }>>();
-      if (error) throw new Error(error.message);
-      return Object.fromEntries((data ?? []).map((course) => [course.id, course.name]));
     },
   });
 
@@ -244,7 +230,6 @@ export function EnrollmentReviewPage() {
         </Button>
       </div>
 
-      <QuotaStatusPanel statuses={quotaStatuses} campusNames={campusNames} courseNames={courseNames.data ?? {}} />
 
       <Card>
         <CardHeader>
