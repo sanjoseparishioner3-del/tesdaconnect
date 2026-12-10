@@ -42,8 +42,10 @@ export function buildQuotaStatuses(
   const seen = new Set<string>();
   for (const period of periods) {
     if (today < period.starts_at || today > period.ends_at || seen.has(period.institution_id)) continue;
-    seen.add(period.institution_id);
     const u = usage.find((x) => x.period_id === period.id);
+    // No usage row means the user has no access to that campus (e.g. another campus's period).
+    if (!u) continue;
+    seen.add(period.institution_id);
     const confirmed = u?.used ?? 0;
     result.push({
       institutionId: period.institution_id,

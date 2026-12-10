@@ -13,6 +13,10 @@ describe('registrar quota status', () => {
     expect(s).toMatchObject({ confirmed: 28, quota: 30, left: 2, full: false });
   });
 
+  it('hides a period of another campus the user cannot count (no usage row)', () => {
+    expect(buildQuotaStatuses([period], [], [], '2027-01-10')).toEqual([]);
+  });
+
   it('ignores periods that do not cover today', () => {
     expect(buildQuotaStatuses([period], [], [], '2027-02-10')).toEqual([]);
   });
