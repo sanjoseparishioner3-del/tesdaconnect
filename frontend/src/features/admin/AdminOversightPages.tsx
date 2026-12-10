@@ -16,7 +16,7 @@ import { getSupabaseClient } from '@/lib/supabase';
 import { formatShortDateTime, sanitizeCsvCell } from '@/lib/utils';
 import { useAuthStore } from '@/stores/authStore';
 import { useConnectivityStore } from '@/stores/connectivityStore';
-import { APP_ROLES, ROLE_LABELS, type AppRole } from '@/types/auth';
+import { ASSIGNABLE_ROLES, ROLE_LABELS, type AppRole } from '@/types/auth';
 
 interface AdminUserRow {
   id: string;
@@ -325,7 +325,7 @@ export function AdminUsersPage() {
                           <select
                             aria-label={`Role for ${u.email}`}
                             disabled={isSelf || updateUserMutation.isPending}
-                            value={u.role}
+                            value={u.role === 'focal_person' ? 'trainer' : u.role}
                             onChange={(e) =>
                               updateUserMutation.mutate({
                                 targetUserId: u.id,
@@ -334,7 +334,7 @@ export function AdminUsersPage() {
                             }
                             className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
                           >
-                            {APP_ROLES.map((r) => (
+                            {ASSIGNABLE_ROLES.map((r) => (
                               <option key={r} value={r}>
                                 {ROLE_LABELS[r]}
                               </option>

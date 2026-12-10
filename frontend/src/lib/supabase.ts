@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { createCampusScopedFetch } from './campusScope';
 import { env, isSupabaseConfigured } from './env';
 
 export const SUPABASE_AUTH_STORAGE_KEY = 'tctesda-auth-session';
@@ -71,7 +72,7 @@ export function getSupabaseClient(): SupabaseClient | null {
         storageKey: SUPABASE_AUTH_STORAGE_KEY,
       },
       global: {
-        fetch: createTimeoutFetch(),
+        fetch: createTimeoutFetch(createCampusScopedFetch()),
       },
     });
   }

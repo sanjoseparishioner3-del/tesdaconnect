@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { isSupabaseConfigured } from '@/lib/env';
+import { CAMPUS_SCOPE_HEADER } from '@/lib/campusScope';
 import { getSupabaseClient } from '@/lib/supabase';
 import { useAuthStore } from '@/stores/authStore';
 import { ASSIGNABLE_ROLES, ROLE_LABELS, type AppRole } from '@/types/auth';
@@ -53,6 +54,8 @@ export function MoveAccountCard({
       const { data, error } = await client
         .from('profiles')
         .select('id, email, full_name, role, account_status')
+        // Moving accounts between campuses needs every account, whatever campus is selected.
+        .setHeader(CAMPUS_SCOPE_HEADER, 'off')
         .order('full_name', { ascending: true })
         .limit(300)
         .returns<AccountSummaryRow[]>();
@@ -128,6 +131,7 @@ export function MoveAccountCard({
       const found = await client
         .from('profiles')
         .select('id, full_name, role')
+        .setHeader(CAMPUS_SCOPE_HEADER, 'off')
         .eq('email', clean)
         .maybeSingle<{ id: string; full_name: string; role: AppRole }>();
       if (found.error || !found.data) {

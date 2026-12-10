@@ -25,6 +25,7 @@ import {
   X,
   Lock,
 } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -81,6 +82,7 @@ export function AppLayoutFixed() {
   const profile = useAuthStore((s) => s.profile);
   const activeInstitutionId = useAuthStore((s) => s.activeInstitutionId);
   const setActiveInstitution = useAuthStore((s) => s.setActiveInstitution);
+  const queryClient = useQueryClient();
   const clearAuth = useAuthStore((s) => s.clearAuth);
   const {
     isOnline,
@@ -367,6 +369,7 @@ export function AppLayoutFixed() {
                 <div className="flex min-w-0 items-center gap-2">
                   <p className="truncate text-[13px] font-semibold text-slate-900 sm:text-sm">
                     {profile?.institutions?.find((i) => i.institutionId === activeInstitutionId)?.name ??
+                      (profile?.role === 'system_administrator' && !activeInstitutionId ? 'All Campuses' : null) ??
                       profile?.institutions?.[0]?.name ??
                       'Unified Workspace'}
                   </p>
@@ -374,9 +377,11 @@ export function AppLayoutFixed() {
                     <select
                       aria-label="Switch campus"
                       value={activeInstitutionId ?? '__all__'}
-                      onChange={(e) =>
-                        setActiveInstitution(e.target.value === '__all__' ? null : e.target.value)
-                      }
+                      onChange={(e) => {
+                        setActiveInstitution(e.target.value === '__all__' ? null : e.target.value);
+                        // Reload every list for the chosen campus.
+                        void queryClient.invalidateQueries();
+                      }}
                       className="h-6 rounded-md border border-slate-200 bg-slate-50 px-2 text-xs font-medium text-slate-700"
                     >
                       {profile.role === 'system_administrator' && <option value="__all__">All Campuses</option>}

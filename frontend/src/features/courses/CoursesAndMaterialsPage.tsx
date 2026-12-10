@@ -74,6 +74,9 @@ export function CoursesAndMaterialsPage() {
     profile?.role === 'focal_person' ||
     profile?.role === 'trainer';
 
+  // Only administrators register new course qualifications; trainers manage materials only.
+  const canRegisterCourse = isSysAdmin || profile?.role === 'institutional_administrator';
+
   const [courseFilter, setCourseFilter] = React.useState('');
   const [selectedCourseId, setSelectedCourseId] = React.useState('');
   const [archiveFilter, setArchiveFilter] = React.useState<'active' | 'archived' | 'all'>('active');
@@ -287,6 +290,7 @@ export function CoursesAndMaterialsPage() {
     mutationFn: async () => {
       const client = getSupabaseClient();
       if (!client || !profile) throw new Error('Authenticated session required.');
+      if (!canRegisterCourse) throw new Error('Only administrators can register a course qualification.');
       const instId = isSysAdmin
         ? targetCreateInstId
         : (visibleInstitutions.find((i) => i.id === newInstId)?.id ?? targetCreateInstId);
@@ -542,7 +546,7 @@ export function CoursesAndMaterialsPage() {
         </Badge>
       </div>
 
-      {canManageCatalog && isSupabaseConfigured && (
+      {canRegisterCourse && isSupabaseConfigured && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
